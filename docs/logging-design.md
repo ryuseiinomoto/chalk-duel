@@ -1,4 +1,4 @@
-# プレイログ設計書（v0.7）
+# プレイログ設計書（v0.7 → v0.12）
 
 チョーク決闘を実際に遊んだときの記録を、取れるかぎり細かく残すための設計。
 目的は「どこで負けたか・何が出しにくいか・どこが重いか」を、あとからデータで確かめられるようにすること。
@@ -124,6 +124,20 @@ tools/log-report.mjs … 1セッション分を読んで要点を表示
 | `ai` | 選んだ行動の名前（`threat-shield` `threat-jump` `threat-dash` `bolt-dodge` `air-attack` `cast-line` `cast-zigzag` `charge` `approach` `close-attack` `back-off` `strafe`）、相手との距離、気 |
 
 同じ行動が続くときは記録しない（変わったときと、技・攻撃を出したときだけ）。
+
+### 5.5b ネット対戦（v0.12〜、main の PeerJS 対戦に合わせて追加）
+
+| type | 中身 |
+| --- | --- |
+| `net` | main の `netEvent` と同じできごと（connected / lost / status / peer-error / signal-disconnected など）。main の「ログをコピー」の `netEvents` と同じ中身がここにも流れる |
+| `ping` | 2秒おきの往復の遅れ（ms） |
+| `hit_confirmed` | 自分の攻撃が相手に当たったと、相手側から届いた知らせ（オンラインでは当たり判定は受けた側が決めるため） |
+| `ko`（`by: "remote"`） | 相手側で KO が決まった知らせ |
+| `menu` | メニューを開いた・閉じた・試合をやめた |
+
+オンラインでは相手は人なので、`who` は `cpu` ではなく `opponent` になる。`match_start` に `online` と `role`（host/guest）が入る。スナップショットには `online` `paused` `pingMs` が入る。
+
+main 側のログ（localStorage の最新30試合・「ログをコピー」ボタン）はそのまま残している。試合まとめ `T` は main の `T.net`（遅れ・取りこぼし）とこちらの追加項目の両方を持つ。
 
 ### 5.6 状態のスナップショット（`snap`、0.1秒おき、試合中のみ）
 

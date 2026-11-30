@@ -24,6 +24,11 @@
   button { font:inherit; font-size:clamp(18px,2.6vw,28px); font-weight:700; color:var(--chalk); background:transparent;
     border:3px solid var(--chalk); border-radius:6px; padding:10px 26px; cursor:pointer; }
   button:hover, button:focus-visible { color:var(--p1); border-color:var(--p1); outline:none; }
+  .logBtn { font-size:clamp(12px,1.6vw,16px); border-width:2px; opacity:0.8; padding:6px 16px; }
+  #onlineRow button { font-size:clamp(14px,2vw,20px); border-width:2px; }
+  input { font:inherit; font-size:clamp(14px,2vw,20px); width:7em; text-align:center; color:var(--chalk); background:rgba(0,0,0,0.3); border:2px solid var(--chalk); border-radius:6px; padding:10px; }
+  #netStatus { color:var(--p1); min-height:1.7em; }
+  #menuBtn { position:absolute; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top, 0px) + clamp(52px, 9vh, 84px)); font-size:clamp(11px,1.5vw,15px); padding:4px 12px; border-width:2px; background:rgba(10,22,16,0.55); opacity:0.85; }
   .big { font-size:clamp(48px,10vw,120px); font-weight:800; }
 </style>
 </head>
@@ -39,19 +44,41 @@
       <b>移動</b> WASD　<b>カメラ</b> マウス／トラックパッド二本指（ピンチで寄る・引く）　<b>攻撃</b> 左クリック（連打でコンボ／空中ならチョーク弾）<br>
       <b>ジャンプ</b> Space（空中でもう一回＝大ジャンプ、気を使う）　<b>ダッシュ</b> Shift　<b>ため</b> E長押し<br>
       <b>Qを押しながらマウスで描く</b>（右ドラッグでもOK）：まっすぐ＝チョーク砲　まる＝シールド　ジグザグ＝いなずま（気を半分使う）<br>
+      <b>途中でやめる</b>：Escキー（か Pキー、画面上の「≡ メニュー」）<br>
       スマホ：左でスティック、右でカメラ、タップで攻撃、「描く」を押してから線を描く
     </div>
     <div class="btns">
       <button data-d="0">やさしい</button><button data-d="1">ふつう</button><button data-d="2">つよい</button>
     </div>
+    <div class="btns" id="onlineRow">
+      <button id="hostBtn">友達と対戦：部屋を作る</button>
+      <input id="roomInput" placeholder="部屋コード" maxlength="4" inputmode="numeric" autocomplete="off">
+      <button id="joinBtn">部屋に入る</button>
+    </div>
+    <div class="how" id="netStatus"></div>
+    <div class="btns"><button class="logBtn">ログをコピー</button></div>
+  </div>
+  <button id="menuBtn" hidden aria-label="メニュー">≡ メニュー（Esc）</button>
+  <div class="overlay" id="menuScreen" hidden>
+    <div class="sub">メニュー</div>
+    <div class="how" id="menuNote">ゲームは止まってるで</div>
+    <div class="btns"><button id="resumeBtn">つづける</button><button id="quitBtn">やめてタイトルへ</button></div>
+    <div class="btns"><button class="logBtn">ログをコピー</button></div>
+  </div>
+  <div class="overlay" id="logScreen" hidden style="z-index:5">
+    <div class="how">自動でコピーできへんかった。下を全部選んでコピーしてな</div>
+    <textarea id="logText" readonly style="width:min(90%,700px);height:45%;font-size:11px"></textarea>
+    <div class="btns"><button id="logClose">とじる</button></div>
   </div>
   <div class="overlay" id="resultScreen" hidden>
     <div class="big" id="resultText">しょうり！</div>
     <div class="sub" id="resultScore">3 - 0</div>
     <div class="btns"><button id="againBtn">もう一回</button><button id="backBtn">タイトルへ</button></div>
+    <div class="btns"><button class="logBtn">ログをコピー</button></div>
   </div>
 </div>
 <script src="vendor/three.min.js"></script>
+<script src="vendor/peerjs.min.js"></script>
 <script src="playlog.js"></script>
 <script>
 (() => {
@@ -180,6 +207,7 @@ function makeFighter(id) {
     charging: false, ko: false, walk: 0, ai: { t: 0, mx: 0, mz: 0, chargeT: 0, strafe: 1 } };
 }
 function placeFighter(f, x) {
+  f.netInit = false;
   f.pos.set(x, 0, 0); f.vel.set(0, 0, 0); f.yaw = x < 0 ? Math.PI / 2 : -Math.PI / 2;
   Object.assign(f, { hp: MAX_HP, ki: 50, onGround: true, usedBig: false, bigJump: false, atkCd: 0, combo: 0, comboT: 0, swing: 0,
     dashT: 0, dashCd: 0, stun: 0, inv: 1.2, shield: 0, flash: 0, airCd: 0, charging: false, ko: false });
@@ -197,19 +225,30 @@ function dust(p, color, n = 10, spd = 6, up = 4) {
     particles.push({ m, v: new THREE.Vector3(Math.cos(a) * s, rand(0, up), Math.sin(a) * s), life: rand(0.35, 0.8) });
   }
 }
-let bullets = [], bolts = [], popups = [], bulletSeq = 0;
+let bullets = [], bolts = [], popups = [];
 const bulletGeo = new THREE.SphereGeometry(1, 14, 10);
 function spawnBullet(f, target, speed, dmg, r, kind) {
   const from = f.pos.clone().add(new THREE.Vector3(0, 1.3, 0));
   const to = target.pos.clone().add(new THREE.Vector3(0, 1.0, 0));
+  if (f.id === 1 && !online) { const e = (kind === 'air' ? [3.2, 2.2, 0.9] : [1.8, 1.2, 0.4])[difficulty]; to.x += rand(-e, e); to.z += rand(-e, e); }  // CPUはねらいを少し外す
   const v = to.sub(from).normalize().multiplyScalar(speed);
-  const m = withOutline(new THREE.Mesh(bulletGeo, toon(f.color)), 1.15); m.scale.setScalar(r); m.position.copy(from); scene.add(m);
-  bullets.push({ m, v, owner: f.id, dmg, r, kind, life: 2.2, id: ++bulletSeq, from: who(f) });
+  const id = online && f.id === 0 ? (net.host ? 'h' : 'g') + (bulletSeq++) : null;
+  addBullet(f.id, from, v, dmg, r, kind, id);
+  if (id) netSend({ t: 'bullet', id, p: from.toArray(), v: v.toArray(), dmg, r, kind });
+}
+let bulletSeq = 0, logBulletSeq = 0;
+function addBullet(owner, from, v, dmg, r, kind, id) {
+  const m = withOutline(new THREE.Mesh(bulletGeo, toon(fighters[owner].color)), 1.15); m.scale.setScalar(r); m.position.copy(from); scene.add(m);
+  bullets.push({ m, v, owner, dmg, r, kind, life: 2.2, id, lid: ++logBulletSeq, src: owner });
 }
 function spawnBolt(f, target) {
+  if (online && f.id === 0) netSend({ t: 'bolt', x: target.pos.x, z: target.pos.z });
+  addBolt(f.id, target.pos.x, target.pos.z);
+}
+function addBolt(owner, x, z) {
   const ring = new THREE.Mesh(new THREE.RingGeometry(2.4, 2.8, 40), new THREE.MeshBasicMaterial({ color: C.bolt, transparent: true, opacity: 0.6, side: THREE.DoubleSide }));
-  ring.rotation.x = -Math.PI / 2; ring.position.set(target.pos.x, 0.05, target.pos.z); scene.add(ring);
-  bolts.push({ x: target.pos.x, z: target.pos.z, t: 0.8, owner: f.id, ring, line: null, flash: 0 });
+  ring.rotation.x = -Math.PI / 2; ring.position.set(x, 0.05, z); scene.add(ring);
+  bolts.push({ x, z, t: 0.8, owner, ring, line: null, flash: 0 });
 }
 function popup(f, text, color, size = 28) { popups.push({ p: f.pos.clone().add(new THREE.Vector3(0, 2.8, 0)), text, color, life: 1, size }); }
 
@@ -237,29 +276,44 @@ function sfx(type) {
 let state = 'title', difficulty = 1, fighters = [], score = [0, 0];
 let roundOver = false, roundTimer = 0, roundMsg = '', shake = 0, timeScale = 1, hitStop = 0;
 let camYaw = Math.PI / 2, camPitch = 0.32, camDist = 7.5;
+let online = false, net = null, netTick = 0, lastHeard = 0;
 
 // ---- プレイ記録（改善用データ） ----
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
-const GAME_VERSION = '0.7-3d';
+const GAME_VERSION = '0.12-3d';
+let matchT0 = 0;
+const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
+// 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
+try { const old = JSON.parse(localStorage.getItem('chalkduel-log') || 'null');
+  if (old && Array.isArray(old.matches)) sessionLog.matches = old.matches.slice(-29);
+  if (old && Array.isArray(old.netEvents)) sessionLog.netEvents = old.netEvents.slice(-120);
+} catch (e) {}
+function persistLog() { try { localStorage.setItem('chalkduel-log', JSON.stringify(sessionLog)); } catch (e) {} }
+const netEvent = (ev, extra) => { if (sessionLog.netEvents.length >= 200) sessionLog.netEvents.shift(); sessionLog.netEvents.push(Object.assign({ at: new Date().toISOString().slice(5, 23), ev }, extra || {})); persistLog(); L('net', Object.assign({ ev }, extra || {})); };
+let ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 };
 const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0,
   chargeSec: 0, blocked: 0, casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0, maxCombo: 0 });
 const newStrokes = () => ({ tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 });
 function telemetryStart() {
   T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: GAME_VERSION,
-    sessionId: PL ? PL.sid : null, difficulty: ['やさしい', 'ふつう', 'つよい'][difficulty],
+    sessionId: PL ? PL.sid : null, difficulty: online ? 'オンライン対戦' : ['やさしい', 'ふつう', 'つよい'][difficulty],
     device: { touch: touchUI, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, ua: navigator.userAgent.slice(0, 140),
       cores: navigator.hardwareConcurrency || null, mem: navigator.deviceMemory || null, gpu: GPU_NAME },
     input: { pointerLock: 0, dragCam: 0, keysMove: 0, wheelCam: 0, pinchZoom: 0 }, rounds: [], strokes: newStrokes(),
     failedStrokes: [], errors: [], finished: false, result: null, durationSec: 0 };
-  T._t0 = performance.now();
+  matchT0 = performance.now();
+  if (online) { ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 }; T.net = { role: net.host ? 'host' : 'guest', pingAvgMs: null, pingMaxMs: null, pingSamples: 0, stateMsgs: 0, maxGapMs: 0, gapsOver300ms: 0, hitsSent: 0, hitsReported: 0 }; }
+  sessionLog.matches.push(T); if (sessionLog.matches.length > 30) sessionLog.matches.shift();
 }
 function roundStatsStart() { RS = { t0: performance.now(), p: newSide(), c: newSide(), koBy: null, fpsMin: 999, frames: 0, slowFrames: 0, strokes: newStrokes() }; }
 function saveLog(final) {
   if (!T) return; T.updatedAt = new Date().toISOString(); T.score = score.slice(); if (final) T.finished = true;
-  T.durationSec = +((performance.now() - T._t0) / 1000).toFixed(1);
-  const data = JSON.parse(JSON.stringify(T)); delete data._t0;
+  T.durationSec = +((performance.now() - matchT0) / 1000).toFixed(1);
+  if (T.net && ping.n) { T.net.pingAvgMs = Math.round(ping.sum / ping.n); T.net.pingMaxMs = Math.round(ping.max); T.net.pingSamples = ping.n; }
+  try { localStorage.setItem('chalkduel-log', JSON.stringify(sessionLog)); } catch (e) {}
+  const data = JSON.parse(JSON.stringify(T));
   L('match_summary', { final: !!final, summary: data });
   if (!db) return;
   saving = saving.then(() => db.collection('playlogs').doc(T.matchId).set(data)).catch(() => {});
@@ -280,26 +334,28 @@ const PL = window.PlayLog || null;
 function L(type, data) { if (PL) try { PL.ev(type, data); } catch (_) {} }
 const GPU_NAME = (() => { try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : null; } catch (_) { return null; } })();
 let frameNo = 0, roundNo = 0;
-const who = f => f.id === 0 ? 'player' : 'cpu';
+const who = f => f.id === 0 ? 'player' : online ? 'opponent' : 'cpu';  // オンラインでは相手は人
 const r2 = v => Math.round(v * 100) / 100;
 const vec = v => [r2(v.x), r2(v.y), r2(v.z)];
 if (PL) { PL.setContext(() => ({ f: frameNo, mid: T && state !== 'title' ? T.matchId : null, r: T && state === 'play' ? roundNo : null })); PL.start(GAME_VERSION); }
 addEventListener('error', e => { if (T && T.errors.length < 10) { T.errors.push(String(e.message).slice(0, 200)); saveLog(false); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && T && !T.finished && state === 'play') { T.result = 'left-midway'; L('left_midway', { round: roundNo, score: score.slice() }); saveLog(false); } });
 
-function startMatch(d) {
-  difficulty = d; score = [0, 0]; roundNo = 0; resetFloor(); telemetryStart();
-  L('match_start', { difficulty: T.difficulty, matchId: T.matchId }); L('screen', { screen: 'play' });
+function startMatch(d, isOnline) {
+  online = !!isOnline && !!net; difficulty = d; score = [0, 0]; roundNo = 0; lastHeard = performance.now(); resetFloor(); telemetryStart();
+  L('match_start', { difficulty: T.difficulty, matchId: T.matchId, online, role: online ? (net.host ? 'host' : 'guest') : null }); L('screen', { screen: 'play' });
   if (!fighters.length) fighters = [makeFighter(0), makeFighter(1)];
   startRound(); state = 'play';
   document.getElementById('titleScreen').hidden = true; document.getElementById('resultScreen').hidden = true;
+  paused = false; menuBtn.hidden = false; document.getElementById('menuScreen').hidden = true;
   audio(); try { glCanvas.focus(); } catch (e) {}
 }
 function startRound() {
-  placeFighter(fighters[0], -8); placeFighter(fighters[1], 8);
+  const side = online && !net.host ? 8 : -8;
+  placeFighter(fighters[0], side); placeFighter(fighters[1], -side); fighters[1].netT = null;
   for (const b of bullets) scene.remove(b.m); bullets = [];
   for (const b of bolts) { scene.remove(b.ring); if (b.line) scene.remove(b.line); } bolts = [];
-  roundOver = false; roundMsg = 'ラウンド ' + (score[0] + score[1] + 1); roundTimer = 1.3; camYaw = Math.PI / 2; stroke = null; drawMode = false;
+  roundOver = false; roundMsg = 'ラウンド ' + (score[0] + score[1] + 1); roundTimer = 1.3; camYaw = side < 0 ? Math.PI / 2 : -Math.PI / 2; stroke = null; drawMode = false;
   roundStatsStart(); roundNo++;
   L('round_start', { round: roundNo, score: score.slice() });
 }
@@ -401,7 +457,7 @@ glCanvas.addEventListener('pointerup', endPointer);
 glCanvas.addEventListener('pointercancel', endPointer);
 // トラックパッド：二本指スワイプで視界を回す、ピンチで寄る/引く（Macでは wheel イベントとして届く）
 addEventListener('wheel', e => {
-  if (state !== 'play') return;
+  if (state !== 'play' || paused) return;
   e.preventDefault();  // ページのスクロールやブラウザの拡大を止める
   const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? SH : 1;  // 行単位・ページ単位のホイールをピクセルにそろえる
   const dx = e.deltaX * k, dy = e.deltaY * k;
@@ -440,7 +496,7 @@ function recognize(raw) {
     let da = Math.abs(a2 - a1); if (da > Math.PI) da = Math.PI * 2 - da;
     if (da > 1.4 && i - lastC > 2) { corners++; lastC = i; }
   }
-  if (corners >= 2) return { type: 'zigzag' };
+  if (corners >= 2 || (corners >= 1 && d / len < 0.6 && len > 250)) return { type: 'zigzag' };
   return { type: 'none', m: { len: Math.round(len), straight: +(d / len).toFixed(2), closeRatio: +(d / size).toFixed(2), corners, turnDeg: Math.round(turn * 180 / Math.PI) } };
 }
 function finishStroke(s) {
@@ -466,12 +522,14 @@ function cast(f, type) {
   const o = fighters[1 - f.id];
   L('cast', { who: who(f), skill: type, kiBefore: Math.round(f.ki), dist: r2(dist2(f.pos, o.pos)) });
   f.ki -= SKILL_COST; sfx('cast'); const st = S(f); if (st) st.casts[type]++;
+  if (online && f.id === 0) netSend({ t: 'cast', type });
   if (type === 'circle') { f.shield = 2.5; popup(f, 'シールド！', CSS.shield); }
   else if (type === 'line') { spawnBullet(f, o, 30, 28, 0.55, 'line'); popup(f, 'チョーク砲！', f.css); }
   else if (type === 'zigzag') { spawnBolt(f, o); popup(f, 'いなずま！', '#fff7a8'); }
   dust(f.pos.clone().setY(1), f.color, 14, 7);
 }
 function damage(t, src, dmg, kb, kind) {
+  if (online && t.id === 1) return false;  // オンラインでは、当たったかどうかは受けた側が決める
   if (t.ko || roundOver) return false;
   if (t.inv > 0 || t.dashT > 0) { L('damage_blocked', { from: src ? who(src) : null, to: who(t), dmg, kind, reason: t.dashT > 0 ? 'dash' : 'invincible' }); return false; }
   if (t.shield > 0) { L('damage_blocked', { from: src ? who(src) : null, to: who(t), dmg, kind, reason: 'shield' }); const sb = S(t); if (sb) sb.blocked++; sfx('block'); dust(t.pos.clone().setY(1.2), C.shield, 6); popup(t, 'ガード', CSS.shield, 22); return false; }
@@ -487,6 +545,7 @@ function damage(t, src, dmg, kb, kind) {
   if (src) src.ki = Math.min(KI_MAX, src.ki + 10);
   sfx('hit'); dust(t.pos.clone().setY(1.2), t.color, 12, 8); splat(t.pos.x, t.pos.z, t.css, 1.2);
   popups.push({ p: t.pos.clone().add(new THREE.Vector3(rand(-0.3, 0.3), 2.5, 0)), text: '-' + dmg, color: CSS.chalk, life: 0.8, size: 24 });
+  if (online) { netSend({ t: 'hit', dmg, kind }); if (T && T.net) T.net.hitsSent++; }
   if (t.hp <= 0) { t.hp = 0; knockOut(t); }
   return true;
 }
@@ -494,6 +553,7 @@ function knockOut(t) {
   L('ko', { who: who(t), by: RS ? RS.koBy : null, score: score.slice() });
   t.ko = true; roundOver = true; sfx('ko'); shake = 0.6; timeScale = 0.25;
   const w = 1 - t.id; score[w]++; logRoundEnd(w);
+  if (online && t.id === 0) netSend({ t: 'ko', score: [score[1], score[0]] });
   dust(t.pos.clone().setY(1), t.color, 40, 12, 8); splat(t.pos.x, t.pos.z, t.css, 3);
   roundMsg = w === 0 ? '一本！' : '一本とられた…'; roundTimer = 2.4; setTimeout(() => sfx('point'), 300);
 }
@@ -501,8 +561,8 @@ function knockOut(t) {
 // ================= CPU =================
 const AI = [
   { react: 0.3, aggro: 0.6, skill: 0.35, guard: 0.25, speed: 0.85, jump: 0.15 },
-  { react: 0.2, aggro: 0.75, skill: 0.55, guard: 0.5, speed: 0.95, jump: 0.3 },
-  { react: 0.1, aggro: 0.9, skill: 0.9, guard: 0.85, speed: 1, jump: 0.45 },
+  { react: 0.26, aggro: 0.65, skill: 0.4, guard: 0.35, speed: 0.9, jump: 0.2 },
+  { react: 0.14, aggro: 0.85, skill: 0.75, guard: 0.7, speed: 1, jump: 0.4 },
 ];
 function cpuInput(f, o, dt) {
   const P = AI[difficulty], s = f.ai, inp = { mx: s.mx, mz: s.mz, attack: false, dash: false, jump: false, charge: false };
@@ -549,6 +609,7 @@ function playerInput() {
   // カメラの向きに合わせる
   const fx = Math.sin(camYaw), fz = Math.cos(camYaw), rx = -fz, rz = fx;
   let mx = fx * iy + rx * ix, mz = fz * iy + rz * ix; const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
+  if (paused) { pendingAttack = pendingDash = pendingJump = false; return { mx: 0, mz: 0 }; }
   const inp = { mx, mz, attack: pendingAttack, dash: pendingDash, jump: pendingJump, charge: !!(keys.KeyE || keys.KeyC || keys.KeyL || chargeHold !== null) };
   pendingAttack = pendingDash = pendingJump = false; return inp;
 }
@@ -576,16 +637,18 @@ function updateFighter(f, inp, dt) {
     }
     if (inp.dash && f.dashCd <= 0) {
       let dx = inp.mx, dz = inp.mz; if (!dx && !dz) { dx = Math.sin(f.yaw); dz = Math.cos(f.yaw); }
-      const m = Math.hypot(dx, dz); f.vel.x = dx / m * DASH; f.vel.z = dz / m * DASH; f.dashT = 0.16; f.dashCd = 0.55; sfx('dash'); if (st) st.dashes++; L('dash', { who: who(f), dir: [r2(dx / m), r2(dz / m)], pos: vec(f.pos), dist: r2(dO) });
+      const m = Math.hypot(dx, dz); f.vel.x = dx / m * DASH; f.vel.z = dz / m * DASH; f.dashT = 0.16; f.dashCd = 0.55; sfx('dash'); if (st) st.dashes++; if (f.id === 0 && st && st.dashes <= 2) popup(f, 'ダッシュ！（一瞬むてき）', f.css, 20);
+      L('dash', { who: who(f), dir: [r2(dx / m), r2(dz / m)], pos: vec(f.pos), dist: r2(dO) });
       dust(f.pos.clone().setY(0.2), C.chalk, 6, 3, 1);
     }
     if (inp.attack) {
       if (!f.onGround) {
-        if (f.airCd <= 0) { f.airCd = 0.4; f.yaw = toO; spawnBullet(f, o, 26, 9, 0.3, 'air'); sfx('shot'); if (st) st.airShots++; L('air_shot', { who: who(f), pos: vec(f.pos), dist: r2(dO) }); }
+        if (f.airCd <= 0) { f.airCd = f.id === 1 && !online ? [1.3, 0.9, 0.5][difficulty] : 0.4; f.yaw = toO; spawnBullet(f, o, 26, 9, 0.3, 'air'); sfx('shot'); if (st) st.airShots++; L('air_shot', { who: who(f), pos: vec(f.pos), dist: r2(dO) }); }
       } else if (f.atkCd <= 0) {
         if (dO < 9) f.yaw = toO;  // 近ければ自動で相手の方を向く
         f.combo = f.comboT > 0 ? (f.combo + 1) % 3 : 0; f.comboT = 0.65; f.atkCd = f.combo === 2 ? 0.45 : 0.24; f.swing = 0.2; sfx('swing'); if (st) st.attacks++;
         f.vel.x += Math.sin(f.yaw) * 6; f.vel.z += Math.cos(f.yaw) * 6;
+        if (online && f.id === 0) netSend({ t: 'slash', combo: f.combo, yaw: f.yaw, p: f.pos.toArray() });
         let da = Math.abs(toO - f.yaw); if (da > Math.PI) da = Math.PI * 2 - da;
         const inReach = dO < 2.6 && da < 1.2 && Math.abs(o.pos.y - f.pos.y) < 1.6; let hit = false;
         if (inReach) {
@@ -614,6 +677,7 @@ function updateFighter(f, inp, dt) {
       const bigLand = f.bigJump, landHit = bigLand && dist2(f.pos, o.pos) < 3.6 && o.pos.y < 1.2;
       L('land', { who: who(f), big: bigLand, inRange: landHit, pos: vec(f.pos) });
       if (f.bigJump) {  // 大ジャンプの着地でチョークが飛び散る
+        if (online && f.id === 0) netSend({ t: 'land', x: f.pos.x, z: f.pos.z });
         f.bigJump = false; shake = 0.35; dust(f.pos.clone(), f.color, 30, 10, 4); splat(f.pos.x, f.pos.z, f.css, 3.5);
         if (dist2(f.pos, o.pos) < 3.6 && o.pos.y < 1.2) damage(o, f, 14, { x: (o.pos.x - f.pos.x) * 3, z: (o.pos.z - f.pos.z) * 3, y: 6 }, 'land');
       }
@@ -649,9 +713,10 @@ function update(rawDt) {
   shake = Math.max(0, shake - rawDt * 1.5);
   floorTimer -= rawDt; if (floorDirty && floorTimer <= 0) { floorTex.needsUpdate = true; floorDirty = false; floorTimer = 0.1; }
   if (state !== 'play') return;
+  if (paused && !online) return;
   if (hitStop > 0) { hitStop -= rawDt; return; }
   const drawing = stroke && stroke.pts.length > 3;
-  timeScale += ((roundOver ? 0.25 : drawing ? 0.3 : 1) - timeScale) * Math.min(1, rawDt * 10);
+  timeScale += ((roundOver ? 0.25 : drawing && !online ? 0.3 : 1) - timeScale) * Math.min(1, rawDt * 10);
   const dt = rawDt * timeScale;
   if (roundTimer > 0) {
     roundTimer -= rawDt;
@@ -662,19 +727,25 @@ function update(rawDt) {
   }
   const [p, c] = fighters;
   updateFighter(p, lastPInp = playerInput(), dt);
-  updateFighter(c, roundOver || roundTimer > 0 ? { mx: 0, mz: 0 } : cpuInput(c, p, dt), dt);
+  if (online) {
+    updateRemote(c, dt);
+    netTick -= rawDt;
+    ping.timer -= rawDt; if (ping.timer <= 0) { ping.timer = 2; netSend({ t: 'ping', ts: performance.now() }); }
+    if (netTick <= 0) { netTick = 0.05; netSend({ t: 's', p: p.pos.toArray(), v: p.vel.toArray(), yaw: p.yaw, hp: p.hp, ki: p.ki, sh: p.shield, inv: p.inv, ch: p.charging, g: p.onGround }); }
+    if (performance.now() - lastHeard > 6000) { netLost('相手との接続が切れたで'); return; }
+  } else updateFighter(c, roundOver || roundTimer > 0 ? { mx: 0, mz: 0 } : cpuInput(c, p, dt), dt);
   for (const b of bullets) {
     b.m.position.addScaledVector(b.v, dt); b.life -= dt;
     if (Math.random() < 0.5) dust(b.m.position.clone(), fighters[b.owner].color, 1, 0.5, 0.5);
     const t = fighters[1 - b.owner], tc = t.pos.clone().setY(t.pos.y + 1.1);
-    if (!t.ko && b.m.position.distanceTo(tc) < b.r + 0.75) {
-      if (t.shield > 0) { b.owner = t.id; b.v.multiplyScalar(-1.15); b.m.material.color.setHex(t.color); const sr = S(t); if (sr) sr.reflects++; L('reflect', { who: who(t), bullet: b.id, kind: b.kind }); sfx('block'); popup(t, 'はね返し！', CSS.shield, 24); }
-      else if (damage(t, fighters[b.owner], b.dmg, { x: b.v.x * 0.25, z: b.v.z * 0.25 }, b.kind)) { b.life = 0; b.end = 'hit'; }
+    if (!t.ko && !(online && t.id === 1) && b.m.position.distanceTo(tc) < b.r + 0.75) {
+      if (t.shield > 0) { b.owner = t.id; b.v.multiplyScalar(-1.15); if (online) netSend({ t: 'reflect', id: b.id, p: b.m.position.toArray(), v: b.v.toArray() }); b.m.material.color.setHex(t.color); const sr = S(t); if (sr) sr.reflects++; L('reflect', { who: who(t), bullet: b.lid, kind: b.kind }); sfx('block'); popup(t, 'はね返し！', CSS.shield, 24); }
+      else if (damage(t, fighters[b.owner], b.dmg, { x: b.v.x * 0.25, z: b.v.z * 0.25 }, b.kind)) { b.life = 0; b.end = 'hit'; if (online) netSend({ t: 'bgone', id: b.id }); }
     }
     const bp = b.m.position;
     if (bp.y < 0.1 || Math.hypot(bp.x, bp.z) > R + 2) { b.life = 0; b.end = b.end || (bp.y < 0.1 ? 'ground' : 'out'); splat(bp.x, bp.z, fighters[b.owner].css, b.r * 2.5); dust(bp.clone(), fighters[b.owner].color, 6, 3); }
   }
-  bullets = bullets.filter(b => { if (b.life > 0) return true; L('bullet_end', { bullet: b.id, from: b.from, owner: b.owner === 0 ? 'player' : 'cpu', kind: b.kind, end: b.end || 'expired', pos: vec(b.m.position) }); scene.remove(b.m); return false; });
+  bullets = bullets.filter(b => { if (b.life > 0) return true; L('bullet_end', { bullet: b.lid, netId: b.id, from: who(fighters[b.src]), owner: who(fighters[b.owner]), kind: b.kind, end: b.end || 'expired', pos: vec(b.m.position) }); scene.remove(b.m); return false; });
   for (const b of bolts) {
     b.t -= dt;
     if (b.t > 0) { b.ring.material.opacity = 0.35 + 0.35 * Math.sin(performance.now() / 40); }
@@ -690,8 +761,149 @@ function update(rawDt) {
   }
   bolts = bolts.filter(b => { if (!b.line || b.flash > 0) return true; scene.remove(b.ring); scene.remove(b.line); return false; });
 }
+// ================= ネット対戦 =================
+function netSend(o) { if (net) { try { net.send(o); } catch (e) {} } }
+const setStatus = t => { document.getElementById('netStatus').textContent = t; if (t) netEvent('status', { text: t }); };
+function updateRemote(f, dt) {
+  for (const k of ['swing', 'flash', 'stun', 'comboT']) f[k] = Math.max(0, f[k] - dt);
+  if (f.netT) {
+    f.netT.addScaledVector(f.netV, dt); if (f.netT.y < 0) f.netT.y = 0;
+    f.pos.lerp(f.netT, Math.min(1, dt * 18)); f.vel.copy(f.netV);
+    let dy = f.netYaw - f.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2; f.yaw += dy * Math.min(1, dt * 18);
+  }
+  f.walk += Math.hypot(f.vel.x, f.vel.z) * dt * 1.4;
+}
+function onNet(m) {
+  if (!m || typeof m !== 'object') return;
+  const nowT = performance.now();
+  if (m.t === 'ping') { netSend({ t: 'pong', ts: m.ts }); return; }
+  if (m.t === 'pong') { const rtt = nowT - m.ts; if (rtt >= 0 && rtt < 10000) { ping.n++; ping.sum += rtt; ping.max = Math.max(ping.max, rtt); ping.last = rtt; L('ping', { rttMs: Math.round(rtt) }); } return; }
+  if (m.t === 's' && T && T.net && online && state === 'play') { const gap = nowT - lastHeard; T.net.stateMsgs++; if (gap > T.net.maxGapMs) T.net.maxGapMs = Math.round(gap); if (gap > 300) T.net.gapsOver300ms++; }
+  if (m.t === 'hit' && T && T.net) T.net.hitsReported++;
+  lastHeard = nowT;
+  if (m.t === 'start') { if (net && !net.host) startMatch(0, true); return; }
+  if (m.t === 'rematch') { if (net) startMatch(0, true); return; }
+  if (m.t === 'bye') { netLost('相手が対戦をやめたで'); return; }
+  if (!online || state === 'title' || fighters.length < 2) return;
+  const me = fighters[0], r = fighters[1], num = (x, d = 0) => (typeof x === 'number' && isFinite(x) ? x : d);
+  const vec = a => new THREE.Vector3(num(a && a[0]), num(a && a[1]), num(a && a[2]));
+  if (m.t === 's') {
+    r.netT = vec(m.p); r.netV = vec(m.v); r.netYaw = num(m.yaw); if (!r.netInit) { r.pos.copy(r.netT); r.netInit = true; }
+    r.hp = clamp(num(m.hp), 0, MAX_HP); r.ki = clamp(num(m.ki), 0, KI_MAX); r.shield = num(m.sh); r.inv = num(m.inv); r.charging = !!m.ch; r.onGround = !!m.g;
+  } else if (m.t === 'slash') {
+    r.swing = 0.2; r.combo = clamp(num(m.combo) | 0, 0, 2); r.yaw = num(m.yaw); sfx('swing');
+    const p = vec(m.p), d = p.distanceTo(me.pos); let da = Math.abs(Math.atan2(me.pos.x - p.x, me.pos.z - p.z) - r.yaw); if (da > Math.PI) da = Math.PI * 2 - da;
+    if (d < 2.6 && da < 1.2 && Math.abs(me.pos.y - p.y) < 1.6) { const kb = r.combo === 2 ? 14 : 4; damage(me, r, [8, 9, 15][r.combo], { x: Math.sin(r.yaw) * kb, z: Math.cos(r.yaw) * kb, y: r.combo === 2 ? 7 : 0 }, 'slash'); }
+  } else if (m.t === 'bullet') {
+    const kind = m.kind === 'line' ? 'line' : 'air';
+    addBullet(1, vec(m.p), vec(m.v), kind === 'line' ? 28 : 9, kind === 'line' ? 0.55 : 0.3, kind, String(m.id)); sfx('shot');
+  } else if (m.t === 'reflect') {
+    const b = bullets.find(b => b.id === m.id); if (b) { b.owner = 1; b.m.position.copy(vec(m.p)); b.v.copy(vec(m.v)); b.m.material.color.setHex(r.color); b.life = 2; sfx('block'); popup(r, 'はね返し！', CSS.shield, 24); }
+  } else if (m.t === 'bgone') {
+    const b = bullets.find(b => b.id === m.id); if (b) b.life = 0;
+  } else if (m.t === 'bolt') { addBolt(1, clamp(num(m.x), -R, R), clamp(num(m.z), -R, R)); }
+  else if (m.t === 'cast') {
+    sfx('cast'); dust(r.pos.clone().setY(1), r.color, 14, 7);
+    popup(r, m.type === 'circle' ? 'シールド！' : m.type === 'line' ? 'チョーク砲！' : 'いなずま！', m.type === 'circle' ? CSS.shield : r.css);
+  } else if (m.t === 'land') {
+    const x = num(m.x), z = num(m.z); dust(new THREE.Vector3(x, 0, z), r.color, 30, 10, 4); splat(x, z, r.css, 3.5);
+    if (Math.hypot(me.pos.x - x, me.pos.z - z) < 3.6 && me.pos.y < 1.2) damage(me, r, 14, { x: (me.pos.x - x) * 3, z: (me.pos.z - z) * 3, y: 6 }, 'land');
+  } else if (m.t === 'hit') {  // 自分の攻撃が当たった知らせ
+    const dmg = clamp(num(m.dmg), 0, 40), A = S(me), B = S(r);
+    L('hit_confirmed', { dmg, kind: String(m.kind || ''), oppHp: Math.round(r.hp) });
+    me.ki = Math.min(KI_MAX, me.ki + 10); r.flash = 0.15; sfx('hit'); shake = Math.max(shake, 0.12); hitStop = 0.04;
+    if (A) { A.dmgDealt += dmg; if (m.kind === 'slash') A.hits++; else if (m.kind === 'air') A.airHits++; else if (m.kind === 'land') A.landHits++; else if (A.castHits[m.kind] !== undefined) A.castHits[m.kind]++; } if (B) B.dmgTaken += dmg;
+    dust(r.pos.clone().setY(1.2), r.color, 12, 8); splat(r.pos.x, r.pos.z, r.css, 1.2);
+    popups.push({ p: r.pos.clone().add(new THREE.Vector3(0, 2.5, 0)), text: '-' + dmg, color: CSS.chalk, life: 0.8, size: 24 });
+  } else if (m.t === 'ko' && !roundOver) {
+    L('ko', { who: 'opponent', by: 'remote', score: Array.isArray(m.score) ? m.score.slice(0, 2) : null });
+    r.ko = true; r.hp = 0; roundOver = true; sfx('ko'); shake = 0.6; timeScale = 0.25;
+    if (Array.isArray(m.score)) score = [clamp(num(m.score[0]) | 0, 0, WIN_POINTS), clamp(num(m.score[1]) | 0, 0, WIN_POINTS)]; else score[0]++;
+    logRoundEnd(0); dust(r.pos.clone().setY(1), r.color, 40, 12, 8); splat(r.pos.x, r.pos.z, r.css, 3);
+    roundMsg = '一本！'; roundTimer = 2.4; setTimeout(() => sfx('point'), 300);
+  }
+}
+function netLost(msg) {
+  netEvent('lost', { msg: msg || 'quit', state, online }); if (T && !T.finished && online) { T.result = T.result || 'disconnected'; saveLog(false); }
+  const was = online; online = false; if (net) { try { net.close(); } catch (e) {} } net = null;
+  if (was || state !== 'play') { state = 'title'; paused = false; document.getElementById('menuScreen').hidden = true; document.getElementById('menuBtn').hidden = true; try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {}
+    document.getElementById('resultScreen').hidden = true; document.getElementById('titleScreen').hidden = false; }
+  setStatus(msg || '');
+}
+function netReady(tr) {
+  netEvent('connected', { role: tr.host ? 'host' : 'guest' });
+  net = tr; lastHeard = performance.now();
+  if (tr.host) { netSend({ t: 'start' }); startMatch(0, true); } else setStatus('つながった！はじまるで…');
+}
+function openRoom(code, host) {
+  if (net) { try { net.close(); } catch (e) {} net = null; }
+  if (new URLSearchParams(location.search).get('local')) {  // テスト用：同じブラウザの別タブ同士でつなぐ
+    const ch = new BroadcastChannel('chalkduel-' + code); let done = false, timer = null;
+    const tr = { send: o => ch.postMessage(o), close: () => { clearInterval(timer); ch.close(); }, host };
+    ch.onmessage = e => { const d = e.data;
+      if (d && d.t === 'hello') { if (host) { ch.postMessage({ t: 'welcome' }); if (!done) { done = true; netReady(tr); } } return; }
+      if (d && d.t === 'welcome') { if (!host && !done) { done = true; clearInterval(timer); netReady(tr); } return; }
+      onNet(d); };
+    if (!host) timer = setInterval(() => ch.postMessage({ t: 'hello' }), 300);
+    setStatus(host ? `部屋コード ${code}　相手が入るのを待ってるで…` : '部屋をさがしてる…'); return;
+  }
+  if (typeof Peer === 'undefined') { setStatus('ネット対戦はこのページでは使われへん。公開URL版で遊んでな'); return; }
+  const id = 'chalkduel-v1-' + code, peer = host ? new Peer(id) : new Peer();
+  const wire = c => {
+    c.on('open', () => netReady({ send: o => c.send(o), close: () => { try { c.close(); } catch (e) {} try { peer.destroy(); } catch (e) {} }, host }));
+    c.on('data', onNet); c.on('close', () => netLost('相手との接続が切れたで')); c.on('error', () => netLost('通信エラーが起きたで'));
+  };
+  setStatus(host ? '部屋を作ってる…' : '部屋をさがしてる…');
+  peer.on('open', () => { if (host) setStatus(`部屋コード ${code}　これを友達に伝えてな。入ってくるのを待ってるで…`); else wire(peer.connect(id, { reliable: true })); });
+  if (host) peer.on('connection', c => { if (net) { c.close(); return; } wire(c); });
+  peer.on('disconnected', () => netEvent('signal-disconnected'));
+  peer.on('error', e => { const t = e && e.type; netEvent('peer-error', { type: t });
+    setStatus(t === 'unavailable-id' ? 'その部屋コードは使われてる。もう一回押してな' : t === 'peer-unavailable' ? 'その部屋が見つからへん。コードを確かめてな' : 'つながらへんかった（' + (t || 'エラー') + '）'); });
+}
+document.getElementById('hostBtn').addEventListener('click', () => { audio(); openRoom(String(Math.floor(1000 + Math.random() * 9000)), true); });
+document.getElementById('joinBtn').addEventListener('click', () => { audio(); const c = document.getElementById('roomInput').value.replace(/\D/g, ''); if (c.length !== 4) { setStatus('4けたの部屋コードを入れてな'); return; } openRoom(c, false); });
+document.getElementById('roomInput').addEventListener('keydown', e => e.stopPropagation());
+
+// ---- メニュー（途中でやめる） ----
+let paused = false;
+const menuBtn = document.getElementById('menuBtn'), menuScreen = document.getElementById('menuScreen');
+function openMenu() {
+  if (state !== 'play') return; paused = true; L('menu', { a: 'open', online }); try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {}
+  for (const k in keys) keys[k] = false; stroke = null; joy = null; chargeHold = null;
+  document.getElementById('menuNote').textContent = online ? 'オンライン対戦中は止まらへんで（相手は動いてる）' : 'ゲームは止まってるで';
+  menuScreen.hidden = false;
+}
+function closeMenu() { L('menu', { a: 'close' }); paused = false; menuScreen.hidden = true; last = performance.now(); try { glCanvas.focus(); } catch (e) {}
+  if (!touchUI) { try { const r = glCanvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {} } }
+function quitMatch() {
+  L('menu', { a: 'quit', online, round: roundNo, score: score.slice() });
+  if (T && !T.finished) { T.result = 'quit'; saveLog(false); }
+  paused = false; menuScreen.hidden = true;
+  if (net) { netSend({ t: 'bye' }); netLost(''); }
+  online = false; state = 'title'; menuBtn.hidden = true; document.getElementById('titleScreen').hidden = false;
+}
+menuBtn.addEventListener('click', openMenu);
+// Escでマウス操作を抜けたら、そのままメニューを開く
+let wasLocked = false;
+document.addEventListener('pointerlockchange', () => {
+  const l = isLocked(); if (wasLocked && !l && state === 'play' && !paused) openMenu(); wasLocked = l;
+});
+document.getElementById('resumeBtn').addEventListener('click', closeMenu);
+document.getElementById('quitBtn').addEventListener('click', quitMatch);
+addEventListener('keydown', e => { if (e.repeat || state !== 'play') return; if (e.code === 'KeyP' || e.code === 'KeyM') { paused ? closeMenu() : openMenu(); } });
+
+document.querySelectorAll('.logBtn').forEach(b => b.addEventListener('click', async () => {
+  if (T) saveLog(false);
+  const text = '```json\n' + JSON.stringify(sessionLog) + '\n```';
+  const done = () => { const o = b.textContent; b.textContent = 'コピーした！チャットに貼ってな'; setTimeout(() => { b.textContent = 'ログをコピー'; }, 2500); };
+  try { await navigator.clipboard.writeText(text); done(); }
+  catch (e) { const ta = document.getElementById('logText'); ta.value = text; document.getElementById('logScreen').hidden = false; ta.focus(); ta.select(); }
+}));
+document.getElementById('logClose').addEventListener('click', () => { document.getElementById('logScreen').hidden = true; });
+
 function endMatch() {
-  state = 'result'; if (T) { T.result = score[0] > score[1] ? 'win' : 'lose'; L('match_end', { result: T.result, score: score.slice(), sec: +((performance.now() - T._t0) / 1000).toFixed(1) }); saveLog(true); }
+  menuBtn.hidden = true;
+  state = 'result'; if (T) { T.result = score[0] > score[1] ? 'win' : 'lose'; L('match_end', { result: T.result, score: score.slice(), sec: +((performance.now() - matchT0) / 1000).toFixed(1), online }); saveLog(true); }
   L('screen', { screen: 'result' });
   try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {}
   const win = score[0] > score[1];
@@ -723,13 +935,14 @@ function drawUI() {
   u.setTransform(UDPR, 0, 0, UDPR, 0, 0); u.clearRect(0, 0, SW, SH);
   if (state === 'title' || !fighters.length) return;
   const [p, c] = fighters, s = clamp(Math.min(SW, SH * 1.6) / 900, 0.55, 1.4), pad = 16, bw = Math.min(SW * 0.36, 460);
-  txt('あなた', pad, 22 * s, 20 * s, CSS.p1, 'left'); txt('CPU（' + ['やさしい', 'ふつう', 'つよい'][difficulty] + '）', SW - pad, 22 * s, 20 * s, CSS.p2, 'right');
+  txt('あなた', pad, 22 * s, 20 * s, CSS.p1, 'left'); txt(online ? 'あいて' : 'CPU（' + ['やさしい', 'ふつう', 'つよい'][difficulty] + '）', SW - pad, 22 * s, 20 * s, CSS.p2, 'right');
   bar(pad, 38 * s, bw, 16 * s, p.hp / MAX_HP, CSS.p1); bar(SW - pad - bw, 38 * s, bw, 16 * s, c.hp / MAX_HP, CSS.p2, true);
   bar(pad, 60 * s, bw * 0.55, 8 * s, p.ki / KI_MAX, p.ki >= SKILL_COST ? CSS.shield : CSS.dim);
   bar(SW - pad - bw * 0.55, 60 * s, bw * 0.55, 8 * s, c.ki / KI_MAX, c.ki >= SKILL_COST ? CSS.shield : CSS.dim, true);
   u.fillStyle = CSS.chalk; u.fillRect(pad + bw * 0.55 * 0.5, 57 * s, 2, 14 * s); txt('気', pad + bw * 0.55 + 8, 64 * s, 14 * s, CSS.chalk, 'left');
   for (let i = 0; i < WIN_POINTS; i++) { txt(i < score[0] ? '★' : '☆', SW / 2 - 40 * s - i * 26 * s, 46 * s, 22 * s, CSS.p1); txt(i < score[1] ? '★' : '☆', SW / 2 + 40 * s + i * 26 * s, 46 * s, 22 * s, CSS.p2); }
   txt('VS', SW / 2, 46 * s, 18 * s, CSS.chalk);
+  if (online && ping.n) txt('通信 ' + Math.round(ping.last) + 'ms', SW - pad, 80 * s, 12 * s, ping.last > 200 ? CSS.p2 : CSS.dim, 'right', 'normal');
   // 相手が画面外なら矢印で知らせる
   const sc = c.pos.clone().setY(c.pos.y + 1.2).project(camera);
   if (!c.ko && (sc.z > 1 || Math.abs(sc.x) > 1 || Math.abs(sc.y) > 1)) {
@@ -748,11 +961,21 @@ function drawUI() {
   }
   if (stroke && stroke.id !== undefined && !touchUI) txt('まっすぐ＝砲　まる＝シールド　ジグザグ＝いなずま', SW / 2, SH * 0.2, 16 * s, CSS.p1);
   drawCommands(p, s, pad);
+  // よけ方のヒント：いなずまの輪の中にいる／弾が飛んできているとき
+  if (!roundOver && !p.ko) {
+    const inBolt = bolts.some(b => b.owner !== 0 && !b.line && Math.hypot(b.x - p.pos.x, b.z - p.pos.z) < 3.2);
+    const shot = bullets.some(b => b.owner !== 0 && b.kind === 'line' && b.m.position.distanceTo(p.pos) < 12);
+    if (inBolt || shot) {
+      const blink = Math.sin(performance.now() / 70) > -0.3;
+      if (blink) txt(touchUI ? '「ダッシュ」でよけろ！' : 'Shift（ダッシュ）でよけろ！', SW / 2, SH * 0.72, 24 * s, '#fff7a8');
+      if (T) T.input.dodgeHints = (T.input.dodgeHints || 0) + 1;
+    }
+  }
   if (drawMode && !stroke) txt('描いてな！（まっすぐ／まる／ジグザグ）', SW / 2, SH * 0.25, 18 * s, CSS.p1);
   // 照準の点
   if (!touchUI) { u.fillStyle = 'rgba(244,241,230,0.6)'; u.beginPath(); u.arc(SW / 2, SH / 2, 2.5, 0, 7); u.fill(); }
   if (touchUI) drawTouch(s);
-  else if (!isLocked()) txt('クリックでマウス操作（Escで解除）　Q押しながら描く', SW / 2, SH - 22, 14 * s, CSS.dim);
+  else if (!isLocked()) txt('クリックでマウス操作（Escでメニュー）　Q押しながら描く', SW / 2, SH - 22, 14 * s, CSS.dim);
   if (roundTimer > 0) { u.fillStyle = 'rgba(0,0,0,0.3)'; u.fillRect(0, SH / 2 - 50 * s, SW, 100 * s); txt(roundMsg, SW / 2, SH / 2, 56 * s, roundMsg === '一本とられた…' ? CSS.p2 : CSS.p1); }
 }
 // 技のコマンド表（常に表示。Hキーで小さくできる）
@@ -790,7 +1013,7 @@ function drawCommands(p, s, pad) {
     const dim = name.startsWith('大ジャンプ') && !canBig;
     txt(cmd, x0 + fs * 0.4, y, fs, dim ? CSS.dim : CSS.chalk, 'left', 'normal'); txt(name, x0 + w - 16, y, fs, dim ? CSS.dim : CSS.chalk, 'right'); y += lh;
   }
-  if (!touchUI) txt('H：この表をかくす', x0 + w - 16, y0 + h + fs, fs * 0.85, CSS.dim, 'right', 'normal');
+  if (!touchUI) txt('H：この表をかくす　Esc：メニュー・やめる', x0 + w - 16, y0 + h + fs, fs * 0.85, CSS.dim, 'right', 'normal');
 }
 function drawTouch(s) {
   const B = touchButtons(); u.globalAlpha = 0.6; u.lineWidth = 3;
@@ -806,9 +1029,10 @@ function drawTouch(s) {
 }
 
 // ================= 画面遷移 =================
-document.querySelectorAll('#titleScreen button').forEach(b => b.addEventListener('click', () => startMatch(+b.dataset.d)));
-document.getElementById('againBtn').addEventListener('click', () => startMatch(difficulty));
+document.querySelectorAll('#titleScreen button[data-d]').forEach(b => b.addEventListener('click', () => startMatch(+b.dataset.d)));
+document.getElementById('againBtn').addEventListener('click', () => { if (net) { netSend({ t: 'rematch' }); startMatch(0, true); } else startMatch(difficulty); });
 document.getElementById('backBtn').addEventListener('click', () => {
+  if (net) netLost('');
   state = 'title'; L('screen', { screen: 'title' }); document.getElementById('resultScreen').hidden = true; document.getElementById('titleScreen').hidden = false;
 });
 
@@ -831,7 +1055,7 @@ function logFrame(raw) {
     snapAcc = 0;
     const [p, c] = fighters, sc = c.pos.clone().setY(c.pos.y + 1.2).project(camera), inp = PL.takeInput();
     L('snap', { p: fSnap(p), c: fSnap(c), dist: r2(dist2(p.pos, c.pos)), cpuOnScreen: sc.z < 1 && Math.abs(sc.x) <= 1 && Math.abs(sc.y) <= 1,
-      cam: { yaw: r2(camYaw), pitch: r2(camPitch), dist: r2(camDist) }, timeScale: r2(timeScale), hitStop: hitStop > 0, roundOver, roundTimer: r2(Math.max(0, roundTimer)),
+      cam: { yaw: r2(camYaw), pitch: r2(camPitch), dist: r2(camDist) }, timeScale: r2(timeScale), hitStop: hitStop > 0, roundOver, paused, online, pingMs: online ? Math.round(ping.last) : null, roundTimer: r2(Math.max(0, roundTimer)),
       input: { move: lastPInp ? [r2(lastPInp.mx), r2(lastPInp.mz)] : null, held: inp.held, mouse: inp.mouse, wheel: inp.wheel, locked: isLocked(), drawing: !!stroke, drawMode, cmdTable: showCmd },
       fx: { bullets: bullets.length, bolts: bolts.length, particles: particles.length },
       frame: { n: fr.n, avgMs: r1(fr.sum / fr.n), maxMs: r1(fr.max), slow: fr.slow } });

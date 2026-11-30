@@ -1,6 +1,6 @@
 {
   "name": "chalk-duel",
-  "version": "0.7.0",
+  "version": "0.12.0",
   "private": true,
   "description": "チョーク決闘 - 黒板の中で戦う1対1アクション",
   "scripts": {

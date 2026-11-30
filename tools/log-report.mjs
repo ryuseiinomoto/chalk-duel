@@ -35,11 +35,15 @@ console.log('\n■ あなたの攻撃');
 const atk = of('attack').filter(e => e.who === 'player');
 console.log(`  近接 ${atk.length}回 届いた ${pct(atk.filter(e => e.inReach).length, atk.length)} 当たった ${pct(atk.filter(e => e.hit).length, atk.length)}`);
 const dmg = of('damage');
-for (const side of ['player', 'cpu']) {
+for (const side of ['player', 'cpu', 'opponent']) {
   const d = dmg.filter(e => e.from === side), byKind = {};
+  if (side !== 'player' && !d.length) continue;
   d.forEach(e => byKind[e.kind] = (byKind[e.kind] || 0) + e.dmg);
-  console.log(`  ${side === 'player' ? 'あなた→CPU' : 'CPU→あなた'} 合計 ${d.reduce((a, e) => a + e.dmg, 0)}ダメージ`, JSON.stringify(byKind));
+  const label = { player: 'あなた→相手', cpu: 'CPU→あなた', opponent: '対戦相手→あなた' }[side];
+  console.log(`  ${label} 合計 ${d.reduce((a, e) => a + e.dmg, 0)}ダメージ`, JSON.stringify(byKind));
 }
+const hc = of('hit_confirmed');
+if (hc.length) console.log(`  オンラインで相手に当たった（相手から届いた知らせ）: ${hc.length}回 合計 ${hc.reduce((a, e) => a + e.dmg, 0)}ダメージ`);
 const blk = of('damage_blocked');
 if (blk.length) console.log('  ふせいだ攻撃:', JSON.stringify(count(blk.map(e => ({ k: `${e.to}:${e.reason}` })), 'k')));
 
@@ -59,6 +63,13 @@ const wheelMv = snaps.reduce((a, s) => a + Math.abs(s.input.wheel[0]) + Math.abs
 console.log(`  視界の操作量: マウス ${Math.round(mouseMv)}px／二本指 ${Math.round(wheelMv)}px（ピンチ ${snaps.reduce((a, s) => a + s.input.wheel[3], 0)}回）`);
 console.log(`  CPUが画面に映っていた割合: ${pct(snaps.filter(s => s.cpuOnScreen).length, snaps.length)}`);
 console.log(`  ふたりの平均距離: ${snaps.length ? (snaps.reduce((a, s) => a + s.dist, 0) / snaps.length).toFixed(1) : '-'}`);
+
+const pings = of('ping'), nets = of('net');
+if (pings.length || nets.length) {
+  console.log('\n■ ネット対戦');
+  if (pings.length) { const r = pings.map(p => p.rttMs).sort((a, b) => a - b); console.log(`  往復の遅れ: 平均 ${Math.round(r.reduce((a, b) => a + b, 0) / r.length)}ms 中央 ${r[r.length >> 1]}ms 最大 ${r[r.length - 1]}ms（${r.length}回）`); }
+  console.log('  できごと:', Object.entries(count(nets, 'ev')).map(([k, v]) => `${k}=${v}`).join(' '));
+}
 
 console.log('\n■ CPUの行動');
 console.log(' ', Object.entries(count(of('ai'), 'tag')).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}=${v}`).join(' '));

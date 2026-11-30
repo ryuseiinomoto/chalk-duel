@@ -873,6 +873,7 @@ function netReady(tr) {
   if (tr.host) { netSend({ t: 'start' }); startMatch(0, true); } else setStatus('つながった！はじまるで…');
 }
 function openRoom(code, host) {
+  if (LOCAL_ONLY && !LOCAL_TABS) { setStatus('このパソコンだけで遊ぶ版なので、ネット対戦はオフです'); return; }
   if (net) { try { net.close(); } catch (e) {} net = null; }
   if (new URLSearchParams(location.search).get('local')) {  // テスト用：同じブラウザの別タブ同士でつなぐ
     const ch = new BroadcastChannel('chalkduel-' + code); let done = false, timer = null;
@@ -897,6 +898,11 @@ function openRoom(code, host) {
   peer.on('error', e => { const t = e && e.type; netEvent('peer-error', { type: t });
     setStatus(t === 'unavailable-id' ? 'その部屋コードは使われてる。もう一回押してな' : t === 'peer-unavailable' ? 'その部屋が見つからへん。コードを確かめてな' : 'つながらへんかった（' + (t || 'エラー') + '）'); });
 }
+// このパソコンの中（127.0.0.1 / localhost / ファイル）で開いたときは、外のサーバー（PeerJS）につなぐネット対戦をオフにする。
+// ?local=1 は同じブラウザのタブどうしをつなぐテスト用（外には出ない）なので使える。
+const LOCAL_ONLY = location.protocol === 'file:' || ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
+const LOCAL_TABS = !!new URLSearchParams(location.search).get('local');
+if (LOCAL_ONLY && !LOCAL_TABS) { document.getElementById('onlineRow').hidden = true; document.getElementById('netStatus').textContent = 'このパソコンだけで遊ぶ版（CPU対戦のみ・ネット対戦はオフ）'; }
 document.getElementById('hostBtn').addEventListener('click', () => { audio(); openRoom(String(Math.floor(1000 + Math.random() * 9000)), true); });
 document.getElementById('joinBtn').addEventListener('click', () => { audio(); const c = document.getElementById('roomInput').value.replace(/\D/g, ''); if (c.length !== 4) { setStatus('4けたの部屋コードを入れてな'); return; } openRoom(c, false); });
 document.getElementById('roomInput').addEventListener('keydown', e => e.stopPropagation());

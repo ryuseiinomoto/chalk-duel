@@ -9,11 +9,11 @@
   :root { --board:#1f3a2e; --frame:#5a3b22; }
   html,body { margin:0; height:100%; background:#111; overflow:hidden; touch-action:none;
     -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
-  canvas { display:block; width:100%; height:100%; touch-action:none; }
+  canvas { outline:none; display:block; width:100%; height:100%; touch-action:none; }
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="c" tabindex="0"></canvas>
 <script>
 (() => {
 'use strict';
@@ -117,7 +117,7 @@ const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 
   casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0 });
 function telemetryStart() {
   T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(),
-    version: '0.2', difficulty: ['やさしい', 'ふつう', 'つよい'][difficulty],
+    version: '0.3', difficulty: ['やさしい', 'ふつう', 'つよい'][difficulty],
     device: { touch: touchUI, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, ua: navigator.userAgent.slice(0, 140) },
     rounds: [], strokes: { tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 }, failedStrokes: [], errors: [],
     finished: false, result: null };
@@ -142,7 +142,7 @@ addEventListener('error', e => { if (T && T.errors.length < 10) { T.errors.push(
 document.addEventListener('visibilitychange', () => { if (document.hidden && T && !T.finished && scene === 'play') { T.result = 'left-midway'; saveLog(false); } });
 
 function makeFighter(id, x, color) {
-  return { id, x, y: ARENA.y + ARENA.h / 2, vx: 0, vy: 0, color, hp: MAX_HP, ki: 30, face: id ? Math.PI : 0,
+  return { id, x, y: ARENA.y + ARENA.h / 2, vx: 0, vy: 0, color, hp: MAX_HP, ki: 50, face: id ? Math.PI : 0,
     atkCd: 0, combo: 0, comboT: 0, swing: 0, swingA: 0, dashT: 0, dashCd: 0, stun: 0, inv: 1.2,
     shield: 0, charging: false, flash: 0, ko: false, walk: 0, ai: { t: 0, mx: 0, my: 0, chargeT: 0, strafe: 1 } };
 }
@@ -183,14 +183,15 @@ function toWorld(e) {
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('pointerdown', e => {
   e.preventDefault(); audio();
+  try { window.focus(); cv.focus({ preventScroll: true }); } catch (_) {}
   const p = toWorld(e);
   if (e.pointerType === 'touch') touchUI = true;
   if (scene !== 'play') { uiTap(p); return; }
   cv.setPointerCapture(e.pointerId);
-  if (touchUI) {
+  {
     if (dist(p, BTN.dash) < BTN.dash.r + 15) { pendingDash = true; return; }
     if (dist(p, BTN.charge) < BTN.charge.r + 15) { chargeHold = e.pointerId; return; }
-    if (e.pointerType === 'touch' && p.x < W * 0.4 && p.y > H * 0.35 && !joy) { joy = { id: e.pointerId, ox: p.x, oy: p.y, x: p.x, y: p.y }; return; }
+    if (p.x < W * 0.4 && p.y > H * 0.35 && !joy) { joy = { id: e.pointerId, ox: p.x, oy: p.y, x: p.x, y: p.y }; return; }
   }
   if (!stroke) stroke = { id: e.pointerId, pts: [p], t0: performance.now() };
 });
@@ -221,7 +222,13 @@ function recognize(pts) {
   const size = Math.max(maxX - minX, maxY - minY);
   if (len < 80) return { type: 'tap' };
   if (d / len > 0.88) return { type: 'line', dx: (b.x - a.x) / d, dy: (b.y - a.y) / d };
-  if (d < size * 0.35 && len > 180 && Math.min(maxX - minX, maxY - minY) > size * 0.45) return { type: 'circle' };
+  let turn = 0;
+  for (let i = 2; i < pts.length; i++) {
+    const a1 = Math.atan2(pts[i - 1].y - pts[i - 2].y, pts[i - 1].x - pts[i - 2].x), a2 = Math.atan2(pts[i].y - pts[i - 1].y, pts[i].x - pts[i - 1].x);
+    let da = a2 - a1; while (da > Math.PI) da -= Math.PI * 2; while (da < -Math.PI) da += Math.PI * 2; turn += da;
+  }
+  const round = Math.min(maxX - minX, maxY - minY) > size * 0.4 && len > 180;
+  if (round && (d < size * 0.6 || Math.abs(turn) > Math.PI * 1.6)) return { type: 'circle' };
   // 一定間隔に並べ直して角を数える
   const rs = [pts[0]]; let acc = 0;
   for (let i = 1; i < pts.length; i++) {
@@ -236,7 +243,7 @@ function recognize(pts) {
     if (da > 1.4 && i - lastCorner > 2) { corners++; lastCorner = i; }
   }
   if (corners >= 2) return { type: 'zigzag' };
-  return { type: 'none', m: { len: Math.round(len), straight: +(d / len).toFixed(2), closeRatio: +(d / size).toFixed(2), corners } };
+  return { type: 'none', m: { len: Math.round(len), straight: +(d / len).toFixed(2), closeRatio: +(d / size).toFixed(2), corners, turnDeg: Math.round(turn * 180 / Math.PI) } };
 }
 function finishStroke(s) {
   const me = fighters[0]; if (!me || me.ko) return;
@@ -279,7 +286,7 @@ function damage(t, src, dmg, kx, ky, kind = 'slash') {
   if (t.hp - dmg <= 0 && RS) RS.koBy = kind;
   t.hp -= dmg; t.stun = 0.22; t.flash = 0.15; t.charging = false;
   t.vx += kx; t.vy += ky; shake = Math.min(18, 6 + dmg * 0.3); hitStop = 0.05;
-  if (src) src.ki = Math.min(KI_MAX, src.ki + 7);
+  if (src) src.ki = Math.min(KI_MAX, src.ki + 10);
   sfx('hit'); dust(t.x, t.y, t.color, 12, 260);
   popups.push({ x: t.x + rand(-20, 20), y: t.y - 60, text: '-' + dmg, color: COL.white, life: 0.8, size: 30 });
   if (t.hp <= 0) { t.hp = 0; knockOut(t); }
@@ -295,7 +302,7 @@ function knockOut(t) {
 
 // ===== CPU =====
 const AI = [
-  { react: 0.4, aggro: 0.45, skill: 0.25, guard: 0.2, speed: 0.8 },
+  { react: 0.3, aggro: 0.6, skill: 0.35, guard: 0.25, speed: 0.85 },
   { react: 0.22, aggro: 0.7, skill: 0.55, guard: 0.5, speed: 0.92 },
   { react: 0.1, aggro: 0.9, skill: 0.9, guard: 0.85, speed: 1 },
 ];
@@ -351,10 +358,11 @@ function updateFighter(f, inp, dt) {
   for (const k of ['atkCd', 'comboT', 'swing', 'dashT', 'dashCd', 'stun', 'inv', 'shield', 'flash']) f[k] = Math.max(0, f[k] - dt);
   if (f.ko) { f.vx *= 0.9; f.vy *= 0.9; f.x += f.vx * dt; f.y += f.vy * dt; return; }
   f.face = Math.atan2(o.y - f.y, o.x - f.x);
+  if (!roundOver) f.ki = Math.min(KI_MAX, f.ki + 5 * dt); // 自然回復
   const busy = f.stun > 0 || roundTimer > 0 && !roundOver && scene === 'play' && roundMsg.startsWith('ラウンド');
   f.charging = !busy && inp.charge && f.dashT <= 0;
   if (f.charging) {
-    f.ki = Math.min(KI_MAX, f.ki + 38 * dt); { const S = sideOf(f); if (S) S.chargeSec += dt; }
+    f.ki = Math.min(KI_MAX, f.ki + 55 * dt); { const S = sideOf(f); if (S) S.chargeSec += dt; }
     if (Math.random() < 0.3) particles.push({ x: f.x + rand(-40, 40), y: f.y + 40, vx: 0, vy: rand(-140, -60), life: 0.5, max: 0.5, color: f.color, r: 3 });
   }
   if (!busy && !f.charging) {
@@ -499,12 +507,11 @@ function drawHUD() {
   text('VS', 800, 82, 26, COL.white);
 }
 function drawTouchUI() {
-  if (!touchUI) return;
   ctx.save(); ctx.globalAlpha = 0.5;
   if (joy) { chalkCircle(ctx, joy.ox, joy.oy, 70, COL.white, 3); ctx.fillStyle = COL.white; ctx.beginPath();
     const jx = joy.x - joy.ox, jy = joy.y - joy.oy, m = Math.hypot(jx, jy), k = m > 70 ? 70 / m : 1;
     ctx.arc(joy.ox + jx * k, joy.oy + jy * k, 26, 0, 7); ctx.fill(); }
-  else text('ここで移動', 230, 760, 26, COL.dim);
+  else text(touchUI ? 'ここで移動' : 'ここをドラッグ or WASDで移動', 260, 760, 26, COL.dim);
   for (const k in BTN) { const b = BTN[k]; chalkCircle(ctx, b.x, b.y, b.r, COL.white, 4);
     if (k === 'charge' && chargeHold !== null) { ctx.fillStyle = COL.p1; ctx.beginPath(); ctx.arc(b.x, b.y, b.r - 6, 0, 7); ctx.fill(); }
     text(b.label, b.x, b.y, 24, COL.white); }

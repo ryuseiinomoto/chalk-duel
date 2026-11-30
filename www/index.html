@@ -41,7 +41,7 @@
     <div class="sub">CHALK DUEL 3D</div>
     <div class="how">
       黒板の上で1対1。先に<b>3本</b>とった方の勝ち！<br>
-      <b>移動</b> WASD　<b>カメラ</b> マウス　<b>攻撃</b> 左クリック（連打でコンボ／空中ならチョーク弾）<br>
+      <b>移動</b> WASD　<b>カメラ</b> マウス／トラックパッド二本指（ピンチで寄る・引く）　<b>攻撃</b> 左クリック（連打でコンボ／空中ならチョーク弾）<br>
       <b>ジャンプ</b> Space（空中でもう一回＝大ジャンプ、気を使う）　<b>ダッシュ</b> Shift　<b>ため</b> E長押し<br>
       <b>Qを押しながらマウスで描く</b>（右ドラッグでもOK）：まっすぐ＝チョーク砲　まる＝シールド　ジグザグ＝いなずま（気を半分使う）<br>
       <b>途中でやめる</b>：Escキー（か Pキー、画面上の「≡ メニュー」）<br>
@@ -79,6 +79,7 @@
 </div>
 <script src="vendor/three.min.js"></script>
 <script src="vendor/peerjs.min.js"></script>
+<script src="playlog.js"></script>
 <script>
 (() => {
 'use strict';
@@ -249,10 +250,10 @@ function spawnBullet(f, target, speed, dmg, r, kind) {
   addBullet(f.id, from, v, dmg, r, kind, id);
   if (id) netSend({ t: 'bullet', id, p: from.toArray(), v: v.toArray(), dmg, r, kind });
 }
-let bulletSeq = 0;
+let bulletSeq = 0, logBulletSeq = 0;
 function addBullet(owner, from, v, dmg, r, kind, id) {
   const m = withOutline(new THREE.Mesh(bulletGeo, toon(fighters[owner].color)), 1.15); m.scale.setScalar(r); m.position.copy(from); scene.add(m);
-  bullets.push({ m, v, owner, dmg, r, kind, life: 2.2, id });
+  bullets.push({ m, v, owner, dmg, r, kind, life: 2.2, id, lid: ++logBulletSeq, src: owner });
 }
 function spawnBolt(f, target) {
   if (online && f.id === 0) netSend({ t: 'bolt', x: target.pos.x, z: target.pos.z });
@@ -295,6 +296,8 @@ let online = false, net = null, netTick = 0, lastHeard = 0;
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
+const GAME_VERSION = '0.12-3d';
+let matchT0 = 0;
 const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
 // 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
 try { const old = JSON.parse(localStorage.getItem('chalkduel-log') || 'null');
@@ -302,40 +305,59 @@ try { const old = JSON.parse(localStorage.getItem('chalkduel-log') || 'null');
   if (old && Array.isArray(old.netEvents)) sessionLog.netEvents = old.netEvents.slice(-120);
 } catch (e) {}
 function persistLog() { try { localStorage.setItem('chalkduel-log', JSON.stringify(sessionLog)); } catch (e) {} }
-const netEvent = (ev, extra) => { if (sessionLog.netEvents.length >= 200) sessionLog.netEvents.shift(); sessionLog.netEvents.push(Object.assign({ at: new Date().toISOString().slice(5, 23), ev }, extra || {})); persistLog(); };
+const netEvent = (ev, extra) => { if (sessionLog.netEvents.length >= 200) sessionLog.netEvents.shift(); sessionLog.netEvents.push(Object.assign({ at: new Date().toISOString().slice(5, 23), ev }, extra || {})); persistLog(); L('net', Object.assign({ ev }, extra || {})); };
 let ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 };
 const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0,
-  chargeSec: 0, blocked: 0, casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0 });
+  chargeSec: 0, blocked: 0, casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0, maxCombo: 0 });
+const newStrokes = () => ({ tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 });
 function telemetryStart() {
-  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.11-3d',
-    difficulty: online ? 'オンライン対戦' : ['やさしい', 'ふつう', 'つよい'][difficulty],
-    device: { touch: touchUI, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, ua: navigator.userAgent.slice(0, 140) },
-    input: { pointerLock: 0, dragCam: 0, keysMove: 0 }, rounds: [], strokes: { tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 },
-    failedStrokes: [], errors: [], finished: false, result: null };
+  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: GAME_VERSION,
+    sessionId: PL ? PL.sid : null, difficulty: online ? 'オンライン対戦' : ['やさしい', 'ふつう', 'つよい'][difficulty],
+    device: { touch: touchUI, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, ua: navigator.userAgent.slice(0, 140),
+      cores: navigator.hardwareConcurrency || null, mem: navigator.deviceMemory || null, gpu: GPU_NAME },
+    input: { pointerLock: 0, dragCam: 0, keysMove: 0, wheelCam: 0, pinchZoom: 0 }, rounds: [], strokes: newStrokes(),
+    failedStrokes: [], errors: [], finished: false, result: null, durationSec: 0 };
+  matchT0 = performance.now();
   if (online) { ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 }; T.net = { role: net.host ? 'host' : 'guest', pingAvgMs: null, pingMaxMs: null, pingSamples: 0, stateMsgs: 0, maxGapMs: 0, gapsOver300ms: 0, hitsSent: 0, hitsReported: 0 }; }
   sessionLog.matches.push(T); if (sessionLog.matches.length > 30) sessionLog.matches.shift();
 }
-function roundStatsStart() { RS = { t0: performance.now(), p: newSide(), c: newSide(), koBy: null, fpsMin: 999, frames: 0, slowFrames: 0 }; }
+function roundStatsStart() { RS = { t0: performance.now(), p: newSide(), c: newSide(), koBy: null, fpsMin: 999, frames: 0, slowFrames: 0, strokes: newStrokes() }; }
 function saveLog(final) {
   if (!T) return; T.updatedAt = new Date().toISOString(); T.score = score.slice(); if (final) T.finished = true;
+  T.durationSec = +((performance.now() - matchT0) / 1000).toFixed(1);
   if (T.net && ping.n) { T.net.pingAvgMs = Math.round(ping.sum / ping.n); T.net.pingMaxMs = Math.round(ping.max); T.net.pingSamples = ping.n; }
   try { localStorage.setItem('chalkduel-log', JSON.stringify(sessionLog)); } catch (e) {}
-  if (!db) return; const data = JSON.parse(JSON.stringify(T));
+  const data = JSON.parse(JSON.stringify(T));
+  L('match_summary', { final: !!final, summary: data });
+  if (!db) return;
   saving = saving.then(() => db.collection('playlogs').doc(T.matchId).set(data)).catch(() => {});
 }
 function logRoundEnd(winner) {
   if (!T || !RS) return;
-  T.rounds.push({ n: T.rounds.length + 1, winner: winner === 0 ? 'player' : 'cpu', sec: +((performance.now() - RS.t0) / 1000).toFixed(1),
+  const rd = { n: T.rounds.length + 1, winner: winner === 0 ? 'player' : 'cpu', sec: +((performance.now() - RS.t0) / 1000).toFixed(1),
     koBy: RS.koBy, hpLeft: fighters.map(f => Math.round(f.hp)), player: RS.p, cpu: RS.c,
-    fpsMin: RS.fpsMin === 999 ? null : RS.fpsMin, slowFramePct: RS.frames ? +(RS.slowFrames / RS.frames * 100).toFixed(1) : 0 });
+    fpsMin: RS.fpsMin === 999 ? null : RS.fpsMin, slowFramePct: RS.frames ? +(RS.slowFrames / RS.frames * 100).toFixed(1) : 0, strokes: RS.strokes };
+  T.rounds.push(rd);
+  L('round_end', { winner: rd.winner, sec: rd.sec, koBy: rd.koBy, hpLeft: rd.hpLeft, score: score.slice() });
   saveLog(false);
 }
 const S = f => f && RS ? (f.id === 0 ? RS.p : RS.c) : null;
+
+// ---- 詳しいプレイログ（docs/logging-design.md）。PlayLog が無くてもゲームは動く ----
+const PL = window.PlayLog || null;
+function L(type, data) { if (PL) try { PL.ev(type, data); } catch (_) {} }
+const GPU_NAME = (() => { try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : null; } catch (_) { return null; } })();
+let frameNo = 0, roundNo = 0;
+const who = f => f.id === 0 ? 'player' : online ? 'opponent' : 'cpu';  // オンラインでは相手は人
+const r2 = v => Math.round(v * 100) / 100;
+const vec = v => [r2(v.x), r2(v.y), r2(v.z)];
+if (PL) { PL.setContext(() => ({ f: frameNo, mid: T && state !== 'title' ? T.matchId : null, r: T && state === 'play' ? roundNo : null })); PL.start(GAME_VERSION); }
 addEventListener('error', e => { if (T && T.errors.length < 10) { T.errors.push(String(e.message).slice(0, 200)); saveLog(false); } });
-document.addEventListener('visibilitychange', () => { if (document.hidden && T && !T.finished && state === 'play') { T.result = 'left-midway'; saveLog(false); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && T && !T.finished && state === 'play') { T.result = 'left-midway'; L('left_midway', { round: roundNo, score: score.slice() }); saveLog(false); } });
 
 function startMatch(d, isOnline) {
-  online = !!isOnline && !!net; difficulty = d; score = [0, 0]; lastHeard = performance.now(); resetFloor(); telemetryStart();
+  online = !!isOnline && !!net; difficulty = d; score = [0, 0]; roundNo = 0; lastHeard = performance.now(); resetFloor(); telemetryStart();
+  L('match_start', { difficulty: T.difficulty, matchId: T.matchId, online, role: online ? (net.host ? 'host' : 'guest') : null }); L('screen', { screen: 'play' });
   if (!fighters.length) fighters = [makeFighter(0), makeFighter(1)];
   startRound(); state = 'play';
   document.getElementById('titleScreen').hidden = true; document.getElementById('resultScreen').hidden = true;
@@ -348,7 +370,8 @@ function startRound() {
   for (const b of bullets) scene.remove(b.m); bullets = [];
   for (const b of bolts) { scene.remove(b.ring); if (b.line) scene.remove(b.line); } bolts = [];
   roundOver = false; roundMsg = 'ラウンド ' + (score[0] + score[1] + 1); roundTimer = 1.3; camYaw = side < 0 ? Math.PI / 2 : -Math.PI / 2; stroke = null; drawMode = false;
-  roundStatsStart();
+  roundStatsStart(); roundNo++;
+  L('round_start', { round: roundNo, score: score.slice() });
 }
 
 // ================= 入力 =================
@@ -356,6 +379,8 @@ const keys = {};
 let pendingAttack = false, pendingDash = false, pendingJump = false;
 let stroke = null, drawMode = false, touchUI = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
 let joy = null, camTouch = null, chargeHold = null, mouseL = null;
+// iPhone の Safari は user-scalable=no を無視してページを拡大することがあるので、試合中は止める
+for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => { if (state === 'play') e.preventDefault(); }, { passive: false });
 let virt = { x: 0, y: 0 }, lastMouse = null;
 const capture = e => { try { glCanvas.setPointerCapture(e.pointerId); } catch (_) {} };
 const isLocked = () => document.pointerLockElement === glCanvas;
@@ -367,7 +392,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Space') pendingJump = true;
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK') pendingDash = true;
   if (e.code === 'KeyJ') pendingAttack = true;
-  if (e.code === 'KeyQ' && !stroke) { virt = { x: SW / 2, y: SH / 2 }; if (!isLocked() && lastMouse) virt = { x: lastMouse.x, y: lastMouse.y }; stroke = { id: 'key', pts: [{ x: virt.x, y: virt.y }] }; if (T) T.input.qDraw = (T.input.qDraw || 0) + 1; }
+  if (e.code === 'KeyQ' && !stroke) { virt = { x: SW / 2, y: SH / 2 }; if (!isLocked() && lastMouse) virt = { x: lastMouse.x, y: lastMouse.y }; stroke = { id: 'key', t0: performance.now(), pts: [{ x: virt.x, y: virt.y }] }; if (T) T.input.qDraw = (T.input.qDraw || 0) + 1; }
   if (T && /Key[WASD]/.test(e.code)) T.input.keysMove++;
 });
 addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'KeyQ' && stroke && stroke.id === 'key') { finishStroke(stroke); stroke = null; } });
@@ -395,13 +420,13 @@ glCanvas.addEventListener('pointerdown', e => {
     if (hitBtn(p, B.dash)) { pendingDash = true; return; }
     if (hitBtn(p, B.charge)) { chargeHold = e.pointerId; return; }
     if (hitBtn(p, B.draw)) { drawMode = !drawMode; return; }
-    if (drawMode && !stroke) { stroke = { id: e.pointerId, pts: [p] }; return; }
+    if (drawMode && !stroke) { stroke = { id: e.pointerId, t0: performance.now(), pts: [p] }; return; }
     if (p.x < SW * 0.4 && !joy) { joy = { id: e.pointerId, ox: p.x, oy: p.y, x: p.x, y: p.y }; return; }
     if (!camTouch) camTouch = { id: e.pointerId, x: p.x, y: p.y, sx: p.x, sy: p.y, t: performance.now(), moved: false };
     return;
   }
   // マウス
-  if (e.button === 2) { stroke = { id: 'mouse', pts: [isLocked() ? { x: virt.x = SW / 2, y: virt.y = SH / 2 } : p] }; virt = { x: SW / 2, y: SH / 2 }; if (!isLocked()) capture(e); return; }
+  if (e.button === 2) { stroke = { id: 'mouse', t0: performance.now(), pts: [isLocked() ? { x: virt.x = SW / 2, y: virt.y = SH / 2 } : p] }; virt = { x: SW / 2, y: SH / 2 }; if (!isLocked()) capture(e); return; }
   if (e.button === 0) {
     if (isLocked()) { pendingAttack = true; return; }
     try { const r = glCanvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (_) {}
@@ -446,7 +471,25 @@ function endPointer(e) {
 }
 glCanvas.addEventListener('pointerup', endPointer);
 glCanvas.addEventListener('pointercancel', endPointer);
-function addStrokePt(p) { const l = stroke.pts[stroke.pts.length - 1]; if (Math.hypot(p.x - l.x, p.y - l.y) > 3) stroke.pts.push(p); }
+let lastPadWheel = -1e9;
+// トラックパッド：二本指スワイプで視界を回す、ピンチで寄る/引く（Macでは wheel イベントとして届く）
+addEventListener('wheel', e => {
+  if (state !== 'play' || paused) return;
+  e.preventDefault();  // ページのスクロールやブラウザの拡大を止める
+  const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? SH : 1;  // 行単位・ページ単位のホイールをピクセルにそろえる
+  const dx = e.deltaX * k, dy = e.deltaY * k;
+  // ふつうのマウスのホイール（カチカチ回る方）は視界を回さず、寄る/引くだけにする。
+  // 見分け方：行/ページ単位、または横の動きなしで 120 の倍数ずつ届く。直前までトラックパッドらしい細かい動きが来ていたら二本指として扱う。
+  const wd = e.wheelDeltaY || 0, nowW = performance.now();
+  const notch = e.deltaMode !== 0 || (e.deltaX === 0 && wd !== 0 && wd % 120 === 0);
+  if (!notch) lastPadWheel = nowW;
+  if (notch && !e.ctrlKey && nowW - lastPadWheel > 400) { camDist = clamp(camDist + Math.sign(dy) * 0.6, 4.5, 12); if (T) T.input.wheelZoom = (T.input.wheelZoom || 0) + 1; return; }
+  if (e.ctrlKey) { camDist = clamp(camDist + dy * 0.03, 4.5, 12); if (T) T.input.pinchZoom = (T.input.pinchZoom || 0) + 1; return; }
+  // 指を動かした向きに視界が回る（ナチュラルスクロールが既定のMacに合わせる）
+  rotateCam(-dx * 0.004, -dy * 0.003);
+  if (T) T.input.wheelCam = (T.input.wheelCam || 0) + 1;
+}, { passive: false });
+function addStrokePt(p) { const l = stroke.pts[stroke.pts.length - 1]; if (Math.hypot(p.x - l.x, p.y - l.y) > 3) { p.ms = performance.now(); stroke.pts.push(p); } }
 function rotateCam(dx, dy) { dx = clamp(dx, -0.5, 0.5); dy = clamp(dy, -0.4, 0.4); camYaw -= dx; camPitch = clamp(camPitch + dy, -0.05, 0.95); }
 
 // ---- ジェスチャー認識（画面の大きさに合わせて正規化） ----
@@ -482,19 +525,25 @@ function recognize(raw) {
 function finishStroke(s) {
   const me = fighters[0]; if (!me || me.ko || roundOver) return;
   const g = recognize(s.pts);
-  if (T) T.strokes[g.type]++;
-  if (g.type === 'tap') { if (s.id === 'key') popup(me, 'Qを押したままマウスで描いてな', CSS.dim, 20); else pendingAttack = true; return; }
+  if (T) T.strokes[g.type]++; if (RS) RS.strokes[g.type]++;
+  const t0 = s.t0 || performance.now(), last = s.pts[s.pts.length - 1];
+  const SL = outcome => L('stroke', { src: s.id === 'key' ? 'q-key' : s.id === 'mouse' ? 'right-drag' : 'touch', result: g.type, outcome, m: g.m || null,
+    n: s.pts.length, ms: Math.round((last.ms || t0) - t0), holdMs: Math.round(performance.now() - t0), ki: Math.round(me.ki), screen: [Math.round(SW), Math.round(SH)],
+    pts: s.pts.map(p => [Math.round(p.x), Math.round(p.y), Math.round((p.ms || t0) - t0)]) });
+  if (g.type === 'tap') { SL('tap'); if (s.id === 'key') popup(me, 'Qを押したままマウスで描いてな', CSS.dim, 20); else pendingAttack = true; return; }
   if (g.type === 'none') {
+    SL('fail');
     if (T && T.failedStrokes.length < 20) { const st = Math.max(1, Math.ceil(s.pts.length / 24)); T.failedStrokes.push({ m: g.m, pts: s.pts.filter((_, i) => i % st === 0).map(p => [Math.round(p.x), Math.round(p.y)]) }); }
     popup(me, 'しっぱい…', CSS.dim); sfx('fizzle'); return;
   }
-  if (me.ki < SKILL_COST) { if (T) T.strokes.noKi++; popup(me, '気が足りへん！', CSS.dim); sfx('fizzle'); return; }
-  cast(me, g.type);
+  if (me.ki < SKILL_COST) { SL('no-ki'); if (T) T.strokes.noKi++; if (RS) RS.strokes.noKi++; popup(me, '気が足りへん！', CSS.dim); sfx('fizzle'); return; }
+  SL('cast'); cast(me, g.type);
 }
 
 // ================= わざ・ダメージ =================
 function cast(f, type) {
   const o = fighters[1 - f.id];
+  L('cast', { who: who(f), skill: type, kiBefore: Math.round(f.ki), dist: r2(dist2(f.pos, o.pos)) });
   f.ki -= SKILL_COST; sfx('cast'); const st = S(f); if (st) st.casts[type]++;
   if (online && f.id === 0) netSend({ t: 'cast', type });
   if (type === 'circle') { f.shield = 2.5; popup(f, 'シールド！', CSS.shield); }
@@ -504,12 +553,15 @@ function cast(f, type) {
 }
 function damage(t, src, dmg, kb, kind) {
   if (online && t.id === 1) return false;  // オンラインでは、当たったかどうかは受けた側が決める
-  if (t.ko || roundOver || t.inv > 0 || t.dashT > 0) return false;
-  if (t.shield > 0) { const sb = S(t); if (sb) sb.blocked++; sfx('block'); dust(t.pos.clone().setY(1.2), C.shield, 6); popup(t, 'ガード', CSS.shield, 22); return false; }
+  if (t.ko || roundOver) return false;
+  if (t.inv > 0 || t.dashT > 0) { L('damage_blocked', { from: src ? who(src) : null, to: who(t), dmg, kind, reason: t.dashT > 0 ? 'dash' : 'invincible' }); return false; }
+  if (t.shield > 0) { L('damage_blocked', { from: src ? who(src) : null, to: who(t), dmg, kind, reason: 'shield' }); const sb = S(t); if (sb) sb.blocked++; sfx('block'); dust(t.pos.clone().setY(1.2), C.shield, 6); popup(t, 'ガード', CSS.shield, 22); return false; }
   const A = S(src), B = S(t);
   if (A) { A.dmgDealt += dmg; if (kind === 'slash') A.hits++; else if (kind === 'air') A.airHits++; else if (kind === 'land') A.landHits++; else A.castHits[kind]++; }
   if (B) B.dmgTaken += dmg;
   if (t.hp - dmg <= 0 && RS) RS.koBy = kind;
+  if (kind === 'slash' && A) A.maxCombo = Math.max(A.maxCombo, src.combo + 1);
+  L('damage', { from: src ? who(src) : null, to: who(t), dmg, kind, combo: kind === 'slash' ? src.combo + 1 : null, hpBefore: Math.round(t.hp), hpAfter: Math.max(0, Math.round(t.hp - dmg)), pos: vec(t.pos) });
   t.hp -= dmg; t.stun = 0.22; t.flash = 0.15; t.charging = false;
   if (kb) { t.vel.x += kb.x; t.vel.z += kb.z; if (kb.y) { t.vel.y = kb.y; t.onGround = false; } }
   shake = Math.min(0.5, 0.15 + dmg * 0.012); hitStop = 0.05;
@@ -521,6 +573,7 @@ function damage(t, src, dmg, kb, kind) {
   return true;
 }
 function knockOut(t) {
+  L('ko', { who: who(t), by: RS ? RS.koBy : null, score: score.slice() });
   t.ko = true; roundOver = true; sfx('ko'); shake = 0.6; timeScale = 0.25;
   const w = 1 - t.id; score[w]++; logRoundEnd(w);
   if (online && t.id === 0) netSend({ t: 'ko', score: [score[1], score[0]] });
@@ -541,29 +594,35 @@ function cpuInput(f, o, dt) {
   if (s.t > 0) return inp;
   s.t = P.react * rand(0.7, 1.3);
   const d = dist2(f.pos, o.pos), dx = (o.pos.x - f.pos.x) / (d || 1), dz = (o.pos.z - f.pos.z) / (d || 1);
+  // ログ：行動が変わったとき・攻撃や技を出したときだけ記録
+  const dec = (tag) => { const act = inp.attack || inp.dash || inp.jump || tag.startsWith('cast') || tag === 'threat-shield' || tag === 'charge';
+    if (tag !== s.lastTag || act) L('ai', { tag, dist: r2(d), ki: Math.round(f.ki), hp: Math.round(f.hp), act: { attack: inp.attack, dash: inp.dash, jump: inp.jump } });
+    s.lastTag = tag; return inp; };
   const threat = bullets.find(b => b.owner !== f.id && b.m.position.distanceTo(f.pos) < 9 && ((f.pos.x - b.m.position.x) * b.v.x + (f.pos.z - b.m.position.z) * b.v.z) > 0);
   if (threat) {
-    if (f.ki >= SKILL_COST && Math.random() < P.guard) { cast(f, 'circle'); return inp; }
-    if (Math.random() < P.guard) { if (Math.random() < 0.5) inp.jump = true; else { inp.dash = true; inp.mx = -threat.v.z; inp.mz = threat.v.x; const m = Math.hypot(inp.mx, inp.mz) || 1; inp.mx /= m; inp.mz /= m; } return inp; }
+    if (f.ki >= SKILL_COST && Math.random() < P.guard) { cast(f, 'circle'); return dec('threat-shield'); }
+    if (Math.random() < P.guard) { if (Math.random() < 0.5) inp.jump = true; else { inp.dash = true; inp.mx = -threat.v.z; inp.mz = threat.v.x; const m = Math.hypot(inp.mx, inp.mz) || 1; inp.mx /= m; inp.mz /= m; } return dec(inp.jump ? 'threat-jump' : 'threat-dash'); }
   }
-  if (bolts.some(b => b.owner !== f.id && Math.hypot(b.x - f.pos.x, b.z - f.pos.z) < 3) && Math.random() < P.guard) { inp.dash = true; inp.mx = -dx; inp.mz = -dz; return inp; }
-  if (!f.onGround && d > 3 && Math.random() < P.aggro) { inp.attack = true; }
+  if (bolts.some(b => b.owner !== f.id && Math.hypot(b.x - f.pos.x, b.z - f.pos.z) < 3) && Math.random() < P.guard) { inp.dash = true; inp.mx = -dx; inp.mz = -dz; return dec('bolt-dodge'); }
+  let tag = '';
+  if (!f.onGround && d > 3 && Math.random() < P.aggro) { inp.attack = true; tag = 'air-attack'; }
   if (f.ki >= SKILL_COST && Math.random() < P.skill * 0.35) {
-    if (d > 7) { cast(f, 'line'); return inp; }
-    if (Math.random() < 0.5) { cast(f, 'zigzag'); return inp; }
+    if (d > 7) { cast(f, 'line'); return dec('cast-line'); }
+    if (Math.random() < 0.5) { cast(f, 'zigzag'); return dec('cast-zigzag'); }
   }
-  if (d > 11 && f.ki < SKILL_COST && Math.random() < 0.35) { s.chargeT = rand(0.6, 1.2); return inp; }
+  if (d > 11 && f.ki < SKILL_COST && Math.random() < 0.35) { s.chargeT = rand(0.6, 1.2); return dec('charge'); }
   if (Math.random() < 0.25) s.strafe *= -1;
   if (Math.random() < P.jump * 0.3) inp.jump = true;
   if (d > 2.2) {
     s.mx = dx * P.speed - dz * 0.35 * s.strafe; s.mz = dz * P.speed + dx * 0.35 * s.strafe;
     if (d > 8 && Math.random() < 0.15 * P.aggro) inp.dash = true;
+    tag = tag || (inp.dash ? 'approach-dash' : 'approach');
   } else {
     s.mx = -dz * 0.3 * s.strafe; s.mz = dx * 0.3 * s.strafe;
-    if (Math.random() < P.aggro) inp.attack = true; else if (Math.random() < 0.3) { s.mx = -dx; s.mz = -dz; }
+    if (Math.random() < P.aggro) { inp.attack = true; tag = tag || 'close-attack'; } else if (Math.random() < 0.3) { s.mx = -dx; s.mz = -dz; tag = tag || 'back-off'; } else tag = tag || 'strafe';
   }
   const m = Math.hypot(s.mx, s.mz); if (m > 1) { s.mx /= m; s.mz /= m; }
-  inp.mx = s.mx; inp.mz = s.mz; return inp;
+  inp.mx = s.mx; inp.mz = s.mz; return dec(tag);
 }
 function playerInput() {
   let ix = 0, iy = 0;
@@ -585,35 +644,41 @@ function updateFighter(f, inp, dt) {
   if (f.ko) { f.vel.multiplyScalar(0.9); f.pos.addScaledVector(f.vel, dt); f.pos.y = Math.max(0, f.pos.y); return; }
   if (!roundOver) f.ki = Math.min(KI_MAX, f.ki + 5 * dt);
   const busy = f.stun > 0 || (roundTimer > 0 && !roundOver);
+  const wasCharging = f.charging;
   f.charging = !busy && inp.charge && f.onGround && f.dashT <= 0;
+  if (f.charging && !wasCharging) { f._chg = { t: performance.now(), ki: f.ki }; L('charge', { who: who(f), phase: 'start', ki: Math.round(f.ki) }); }
+  else if (!f.charging && wasCharging && f._chg) { L('charge', { who: who(f), phase: 'end', sec: r2((performance.now() - f._chg.t) / 1000), kiGain: Math.round(f.ki - f._chg.ki), ki: Math.round(f.ki) }); f._chg = null; }
   if (f.charging) { f.ki = Math.min(KI_MAX, f.ki + 55 * dt); if (st) st.chargeSec += dt; if (Math.random() < 0.4) dust(f.pos.clone().add(new THREE.Vector3(rand(-0.8, 0.8), 0.1, rand(-0.8, 0.8))), f.color, 1, 0.5, 5); }
   const toO = Math.atan2(o.pos.x - f.pos.x, o.pos.z - f.pos.z), dO = f.pos.distanceTo(o.pos);
   if (!busy && !f.charging) {
     if (inp.jump) {
-      if (f.onGround) { f.vel.y = JUMP_V; f.onGround = false; f.usedBig = false; sfx('jump'); if (st) st.jumps++; }
+      if (f.onGround) { f.vel.y = JUMP_V; f.onGround = false; f.usedBig = false; sfx('jump'); if (st) st.jumps++; L('jump', { who: who(f), pos: vec(f.pos), ki: Math.round(f.ki) }); }
       else if (!f.usedBig && f.ki >= BIG_JUMP_COST) {
-        f.vel.y = BIG_JUMP_V; f.usedBig = true; f.bigJump = true; f.ki -= BIG_JUMP_COST; sfx('cast'); if (st) st.bigJumps++;
+        f.vel.y = BIG_JUMP_V; f.usedBig = true; f.bigJump = true; f.ki -= BIG_JUMP_COST; sfx('cast'); if (st) st.bigJumps++; L('big_jump', { who: who(f), pos: vec(f.pos), ki: Math.round(f.ki) });
         dust(f.pos.clone(), f.color, 18, 6, 2); popup(f, '大ジャンプ！', f.css, 22);
       }
     }
     if (inp.dash && f.dashCd <= 0) {
       let dx = inp.mx, dz = inp.mz; if (!dx && !dz) { dx = Math.sin(f.yaw); dz = Math.cos(f.yaw); }
       const m = Math.hypot(dx, dz); f.vel.x = dx / m * DASH; f.vel.z = dz / m * DASH; f.dashT = 0.16; f.dashCd = 0.55; sfx('dash'); if (st) st.dashes++; if (f.id === 0 && st && st.dashes <= 2) popup(f, 'ダッシュ！（一瞬むてき）', f.css, 20);
+      L('dash', { who: who(f), dir: [r2(dx / m), r2(dz / m)], pos: vec(f.pos), dist: r2(dO) });
       dust(f.pos.clone().setY(0.2), C.chalk, 6, 3, 1);
     }
     if (inp.attack) {
       if (!f.onGround) {
-        if (f.airCd <= 0) { f.airCd = f.id === 1 && !online ? [1.3, 0.9, 0.5][difficulty] : 0.4; f.yaw = toO; spawnBullet(f, o, 26, 9, 0.3, 'air'); sfx('shot'); if (st) st.airShots++; }
+        if (f.airCd <= 0) { f.airCd = f.id === 1 && !online ? [1.3, 0.9, 0.5][difficulty] : 0.4; f.yaw = toO; spawnBullet(f, o, 26, 9, 0.3, 'air'); sfx('shot'); if (st) st.airShots++; L('air_shot', { who: who(f), pos: vec(f.pos), dist: r2(dO) }); }
       } else if (f.atkCd <= 0) {
         if (dO < 9) f.yaw = toO;  // 近ければ自動で相手の方を向く
         f.combo = f.comboT > 0 ? (f.combo + 1) % 3 : 0; f.comboT = 0.65; f.atkCd = f.combo === 2 ? 0.45 : 0.24; f.swing = 0.2; sfx('swing'); if (st) st.attacks++;
         f.vel.x += Math.sin(f.yaw) * 6; f.vel.z += Math.cos(f.yaw) * 6;
         if (online && f.id === 0) netSend({ t: 'slash', combo: f.combo, yaw: f.yaw, p: f.pos.toArray() });
         let da = Math.abs(toO - f.yaw); if (da > Math.PI) da = Math.PI * 2 - da;
-        if (dO < 2.6 && da < 1.2 && Math.abs(o.pos.y - f.pos.y) < 1.6) {
+        const inReach = dO < 2.6 && da < 1.2 && Math.abs(o.pos.y - f.pos.y) < 1.6; let hit = false;
+        if (inReach) {
           const dmg = [8, 9, 15][f.combo], kb = f.combo === 2 ? 14 : 4;
-          damage(o, f, dmg, { x: Math.sin(f.yaw) * kb, z: Math.cos(f.yaw) * kb, y: f.combo === 2 ? 7 : 0 }, 'slash');
+          hit = damage(o, f, dmg, { x: Math.sin(f.yaw) * kb, z: Math.cos(f.yaw) * kb, y: f.combo === 2 ? 7 : 0 }, 'slash');
         }
+        L('attack', { who: who(f), combo: f.combo + 1, dist: r2(dO), angle: r2(da), inReach, hit: online && f.id === 0 ? null : hit });  // オンラインでは当たりは相手が決めるので、ここでは分からない（hit_confirmed を見る）
       }
     }
     if (f.dashT <= 0) {
@@ -632,6 +697,8 @@ function updateFighter(f, inp, dt) {
   if (f.pos.y <= 0) {
     if (!f.onGround) {
       f.onGround = true; f.vel.y = 0; f.pos.y = 0; sfx('land');
+      const bigLand = f.bigJump, landHit = bigLand && dist2(f.pos, o.pos) < 3.6 && o.pos.y < 1.2;
+      L('land', { who: who(f), big: bigLand, inRange: landHit, pos: vec(f.pos) });
       if (f.bigJump) {  // 大ジャンプの着地でチョークが飛び散る
         if (online && f.id === 0) netSend({ t: 'land', x: f.pos.x, z: f.pos.z });
         f.bigJump = false; shake = 0.35; dust(f.pos.clone(), f.color, 30, 10, 4); splat(f.pos.x, f.pos.z, f.css, 3.5);
@@ -682,7 +749,7 @@ function update(rawDt) {
     }
   }
   const [p, c] = fighters;
-  updateFighter(p, playerInput(), dt);
+  updateFighter(p, lastPInp = playerInput(), dt);
   if (online) {
     updateRemote(c, dt);
     netTick -= rawDt;
@@ -695,13 +762,13 @@ function update(rawDt) {
     if (Math.random() < 0.5) dust(b.m.position.clone(), fighters[b.owner].color, 1, 0.5, 0.5);
     const t = fighters[1 - b.owner], tc = t.pos.clone().setY(t.pos.y + 1.1);
     if (!t.ko && !(online && t.id === 1) && b.m.position.distanceTo(tc) < b.r + 0.75) {
-      if (t.shield > 0) { b.owner = t.id; b.v.multiplyScalar(-1.15); if (online) netSend({ t: 'reflect', id: b.id, p: b.m.position.toArray(), v: b.v.toArray() }); b.m.material.color.setHex(t.color); const sr = S(t); if (sr) sr.reflects++; sfx('block'); popup(t, 'はね返し！', CSS.shield, 24); }
-      else if (damage(t, fighters[b.owner], b.dmg, { x: b.v.x * 0.25, z: b.v.z * 0.25 }, b.kind)) { b.life = 0; if (online) netSend({ t: 'bgone', id: b.id }); }
+      if (t.shield > 0) { b.owner = t.id; b.v.multiplyScalar(-1.15); if (online) netSend({ t: 'reflect', id: b.id, p: b.m.position.toArray(), v: b.v.toArray() }); b.m.material.color.setHex(t.color); const sr = S(t); if (sr) sr.reflects++; L('reflect', { who: who(t), bullet: b.lid, kind: b.kind }); sfx('block'); popup(t, 'はね返し！', CSS.shield, 24); }
+      else if (damage(t, fighters[b.owner], b.dmg, { x: b.v.x * 0.25, z: b.v.z * 0.25 }, b.kind)) { b.life = 0; b.end = 'hit'; if (online) netSend({ t: 'bgone', id: b.id }); }
     }
     const bp = b.m.position;
-    if (bp.y < 0.1 || Math.hypot(bp.x, bp.z) > R + 2) { b.life = 0; splat(bp.x, bp.z, fighters[b.owner].css, b.r * 2.5); dust(bp.clone(), fighters[b.owner].color, 6, 3); }
+    if (bp.y < 0.1 || Math.hypot(bp.x, bp.z) > R + 2) { b.life = 0; b.end = b.end || (bp.y < 0.1 ? 'ground' : 'out'); splat(bp.x, bp.z, fighters[b.owner].css, b.r * 2.5); dust(bp.clone(), fighters[b.owner].color, 6, 3); }
   }
-  bullets = bullets.filter(b => { if (b.life > 0) return true; scene.remove(b.m); return false; });
+  bullets = bullets.filter(b => { if (b.life > 0) return true; L('bullet_end', { bullet: b.lid, netId: b.id, from: who(fighters[b.src]), owner: who(fighters[b.owner]), kind: b.kind, end: b.end || 'expired', pos: vec(b.m.position) }); scene.remove(b.m); return false; });
   for (const b of bolts) {
     b.t -= dt;
     if (b.t > 0) { b.ring.material.opacity = 0.35 + 0.35 * Math.sin(performance.now() / 40); }
@@ -710,7 +777,8 @@ function update(rawDt) {
       const pts = []; for (let y = 16; y > 0; y -= 2) pts.push(new THREE.Vector3(b.x + rand(-0.8, 0.8), y, b.z + rand(-0.8, 0.8))); pts.push(new THREE.Vector3(b.x, 0, b.z));
       b.line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), 40, 0.18, 5), boltLineMat);
       scene.add(b.line);
-      const t = fighters[1 - b.owner]; if (Math.hypot(t.pos.x - b.x, t.pos.z - b.z) < 2.9) damage(t, fighters[b.owner], 24, null, 'zigzag');
+      const t = fighters[1 - b.owner], bd = Math.hypot(t.pos.x - b.x, t.pos.z - b.z); let bh = false; if (bd < 2.9) bh = damage(t, fighters[b.owner], 24, null, 'zigzag');
+      L('bolt_strike', { from: who(fighters[b.owner]), dist: r2(bd), hit: bh });
       dust(new THREE.Vector3(b.x, 0.2, b.z), C.bolt, 22, 10, 6); splat(b.x, b.z, '#fff7a8', 2.8);
     } else b.flash -= rawDt;
   }
@@ -732,7 +800,7 @@ function onNet(m) {
   if (!m || typeof m !== 'object') return;
   const nowT = performance.now();
   if (m.t === 'ping') { netSend({ t: 'pong', ts: m.ts }); return; }
-  if (m.t === 'pong') { const rtt = nowT - m.ts; if (rtt >= 0 && rtt < 10000) { ping.n++; ping.sum += rtt; ping.max = Math.max(ping.max, rtt); ping.last = rtt; } return; }
+  if (m.t === 'pong') { const rtt = nowT - m.ts; if (rtt >= 0 && rtt < 10000) { ping.n++; ping.sum += rtt; ping.max = Math.max(ping.max, rtt); ping.last = rtt; L('ping', { rttMs: Math.round(rtt) }); } return; }
   if (m.t === 's' && T && T.net && online && state === 'play') { const gap = nowT - lastHeard; T.net.stateMsgs++; if (gap > T.net.maxGapMs) T.net.maxGapMs = Math.round(gap); if (gap > 300) T.net.gapsOver300ms++; }
   if (m.t === 'hit' && T && T.net) T.net.hitsReported++;
   lastHeard = nowT;
@@ -765,11 +833,13 @@ function onNet(m) {
     if (Math.hypot(me.pos.x - x, me.pos.z - z) < 3.6 && me.pos.y < 1.2) damage(me, r, 14, { x: (me.pos.x - x) * 3, z: (me.pos.z - z) * 3, y: 6 }, 'land');
   } else if (m.t === 'hit') {  // 自分の攻撃が当たった知らせ
     const dmg = clamp(num(m.dmg), 0, 40), A = S(me), B = S(r);
+    L('hit_confirmed', { dmg, kind: String(m.kind || ''), oppHp: Math.round(r.hp) });
     me.ki = Math.min(KI_MAX, me.ki + 10); r.flash = 0.15; sfx('hit'); shake = Math.max(shake, 0.12); hitStop = 0.04;
     if (A) { A.dmgDealt += dmg; if (m.kind === 'slash') A.hits++; else if (m.kind === 'air') A.airHits++; else if (m.kind === 'land') A.landHits++; else if (A.castHits[m.kind] !== undefined) A.castHits[m.kind]++; } if (B) B.dmgTaken += dmg;
     dust(r.pos.clone().setY(1.2), r.color, 12, 8); splat(r.pos.x, r.pos.z, r.css, 1.2);
     popups.push({ p: r.pos.clone().add(new THREE.Vector3(0, 2.5, 0)), text: '-' + dmg, color: CSS.chalk, life: 0.8, size: 24 });
   } else if (m.t === 'ko' && !roundOver) {
+    L('ko', { who: 'opponent', by: 'remote', score: Array.isArray(m.score) ? m.score.slice(0, 2) : null });
     r.ko = true; r.hp = 0; roundOver = true; sfx('ko'); shake = 0.6; timeScale = 0.25;
     if (Array.isArray(m.score)) score = [clamp(num(m.score[0]) | 0, 0, WIN_POINTS), clamp(num(m.score[1]) | 0, 0, WIN_POINTS)]; else score[0]++;
     logRoundEnd(0); dust(r.pos.clone().setY(1), r.color, 40, 12, 8); splat(r.pos.x, r.pos.z, r.css, 3);
@@ -821,14 +891,15 @@ document.getElementById('roomInput').addEventListener('keydown', e => e.stopProp
 let paused = false;
 const menuBtn = document.getElementById('menuBtn'), menuScreen = document.getElementById('menuScreen');
 function openMenu() {
-  if (state !== 'play') return; paused = true; try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {}
-  for (const k in keys) keys[k] = false; stroke = null; joy = null; chargeHold = null;
+  if (state !== 'play') return; paused = true; L('menu', { a: 'open', online }); try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {}
+  for (const k in keys) keys[k] = false; stroke = null; joy = null; chargeHold = null; camTouch = null;
   document.getElementById('menuNote').textContent = online ? 'オンライン対戦中は止まらへんで（相手は動いてる）' : 'ゲームは止まってるで';
   menuScreen.hidden = false;
 }
-function closeMenu() { paused = false; menuScreen.hidden = true; last = performance.now(); try { glCanvas.focus(); } catch (e) {}
+function closeMenu() { L('menu', { a: 'close' }); paused = false; menuScreen.hidden = true; last = performance.now(); try { glCanvas.focus(); } catch (e) {}
   if (!touchUI) { try { const r = glCanvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {} } }
 function quitMatch() {
+  L('menu', { a: 'quit', online, round: roundNo, score: score.slice() });
   if (T && !T.finished) { T.result = 'quit'; saveLog(false); }
   paused = false; menuScreen.hidden = true;
   if (net) { netSend({ t: 'bye' }); netLost(''); }
@@ -855,7 +926,8 @@ document.getElementById('logClose').addEventListener('click', () => { document.g
 
 function endMatch() {
   menuBtn.hidden = true;
-  state = 'result'; if (T) { T.result = score[0] > score[1] ? 'win' : 'lose'; saveLog(true); }
+  state = 'result'; if (T) { T.result = score[0] > score[1] ? 'win' : 'lose'; L('match_end', { result: T.result, score: score.slice(), sec: +((performance.now() - matchT0) / 1000).toFixed(1), online }); saveLog(true); }
+  L('screen', { screen: 'result' });
   try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {}
   const win = score[0] > score[1];
   const rt = document.getElementById('resultText'); rt.textContent = win ? 'しょうり！' : 'まけ…'; rt.style.color = win ? CSS.p1 : CSS.p2;
@@ -948,7 +1020,7 @@ function drawCommands(p, s, pad) {
     : [['line', 'Q押しながら まっすぐ', 'チョーク砲'], ['circle', 'Q押しながら まる', 'シールド'], ['zigzag', 'Q押しながら ジグザグ', 'いなずま']];
   const basics = touchUI
     ? [['空中で攻撃', 'チョーク弾'], ['空中でジャンプ', '大ジャンプ（気20）'], ['ため 長押し', '気をためる']]
-    : [['左クリック連打', '3連コンボ'], ['空中で左クリック', 'チョーク弾'], ['Space ×2', '大ジャンプ（気20）'], ['Shift', 'ダッシュ（むてき）'], ['E 長押し', '気をためる']];
+    : [['二本指スワイプ', '視界を回す'], ['左クリック連打', '3連コンボ'], ['空中で左クリック', 'チョーク弾'], ['Space ×2', '大ジャンプ（気20）'], ['Shift', 'ダッシュ（むてき）'], ['E 長押し', '気をためる']];
   const w = fs * 19, h = lh * (skills.length + basics.length + 2) + 10;
   u.fillStyle = 'rgba(10,22,16,0.55)'; u.fillRect(x0 - 6, y0, w, h);
   u.strokeStyle = 'rgba(244,241,230,0.35)'; u.lineWidth = 1.5; u.strokeRect(x0 - 6, y0, w, h);
@@ -984,8 +1056,42 @@ document.querySelectorAll('#titleScreen button[data-d]').forEach(b => b.addEvent
 document.getElementById('againBtn').addEventListener('click', () => { if (net) { netSend({ t: 'rematch' }); startMatch(0, true); } else startMatch(difficulty); });
 document.getElementById('backBtn').addEventListener('click', () => {
   if (net) netLost('');
-  state = 'title'; document.getElementById('resultScreen').hidden = true; document.getElementById('titleScreen').hidden = false;
+  state = 'title'; L('screen', { screen: 'title' }); document.getElementById('resultScreen').hidden = true; document.getElementById('titleScreen').hidden = false;
 });
+
+// ================= ログ：状態のスナップショット（ログサーバーでは0.1秒おき、それ以外は0.5秒おき）と重さ（5秒おき） =================
+let lastPInp = null, snapAcc = 0, perfAcc = 0;
+const newFr = () => ({ n: 0, sum: 0, max: 0, slow: 0 });
+let fr = newFr(), hist = [0, 0, 0, 0, 0, 0];
+const r1 = v => Math.round(v * 10) / 10;
+const fSnap = f => ({ pos: vec(f.pos), vel: vec(f.vel), yaw: r2(f.yaw), hp: Math.round(f.hp), ki: Math.round(f.ki), ground: f.onGround, charging: f.charging,
+  shield: r2(f.shield), stun: r2(f.stun), inv: r2(f.inv), dash: r2(f.dashT), combo: f.combo, swing: f.swing > 0, ko: f.ko });
+function logFrame(raw) {
+  if (!PL) return;
+  frameNo++; PL.tick();
+  if (state !== 'play' || fighters.length < 2) { PL.takeInput(); snapAcc = perfAcc = 0; return; }
+  const ms = raw * 1000;
+  fr.n++; fr.sum += ms; fr.max = Math.max(fr.max, ms); if (ms > 25) fr.slow++;
+  hist[ms <= 8 ? 0 : ms <= 17 ? 1 : ms <= 25 ? 2 : ms <= 33 ? 3 : ms <= 50 ? 4 : 5]++;
+  snapAcc += raw; perfAcc += raw;
+  if (snapAcc >= (PL.mode === 'server' ? 0.1 : 0.5)) {  // ローカルのログサーバー以外では間引く（保存先やメモリを食いすぎないように）
+    snapAcc = 0;
+    const [p, c] = fighters, sc = c.pos.clone().setY(c.pos.y + 1.2).project(camera), inp = PL.takeInput();
+    L('snap', { p: fSnap(p), c: fSnap(c), dist: r2(dist2(p.pos, c.pos)), cpuOnScreen: sc.z < 1 && Math.abs(sc.x) <= 1 && Math.abs(sc.y) <= 1,
+      cam: { yaw: r2(camYaw), pitch: r2(camPitch), dist: r2(camDist) }, timeScale: r2(timeScale), hitStop: hitStop > 0, roundOver, paused, online, pingMs: online ? Math.round(ping.last) : null, roundTimer: r2(Math.max(0, roundTimer)),
+      input: { move: lastPInp ? [r2(lastPInp.mx), r2(lastPInp.mz)] : null, held: inp.held, mouse: inp.mouse, wheel: inp.wheel, locked: isLocked(), drawing: !!stroke, drawMode, cmdTable: showCmd },
+      fx: { bullets: bullets.length, bolts: bolts.length, particles: particles.length },
+      frame: { n: fr.n, avgMs: r1(fr.sum / fr.n), maxMs: r1(fr.max), slow: fr.slow } });
+    fr = newFr();
+  }
+  if (perfAcc >= 5) {
+    perfAcc = 0; const info = renderer.info, mem = performance.memory;
+    L('perf', { frameHist: { le8: hist[0], le17: hist[1], le25: hist[2], le33: hist[3], le50: hist[4], gt50: hist[5] },
+      drawCalls: info.render.calls, triangles: info.render.triangles, geometries: info.memory.geometries, textures: info.memory.textures,
+      heapMB: mem ? r1(mem.usedJSHeapSize / 1048576) : null, particles: particles.length, view: [Math.round(SW), Math.round(SH)] });
+    hist = [0, 0, 0, 0, 0, 0];
+  }
+}
 
 // ================= ループ =================
 resize(); resetFloor();
@@ -997,10 +1103,11 @@ function loop(now) {
   for (const f of fighters) syncMesh(f, now);
   updateCamera(dt);
   renderer.render(scene, camera); drawUI();
+  logFrame(raw);
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
-window.__game = { get state() { return state; }, get fighters() { return fighters; }, get score() { return score; }, recognize, startMatch, get cam() { return { camYaw, camPitch }; } };
+window.__game = { get playlog() { return PL; }, get state() { return state; }, get fighters() { return fighters; }, get score() { return score; }, recognize, startMatch, get cam() { return { camYaw, camPitch }; } };
 })();
 </script>
 </body>

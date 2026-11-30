@@ -365,6 +365,8 @@ const keys = {};
 let pendingAttack = false, pendingDash = false, pendingJump = false;
 let stroke = null, drawMode = false, touchUI = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
 let joy = null, camTouch = null, chargeHold = null, mouseL = null;
+// iPhone の Safari は user-scalable=no を無視してページを拡大することがあるので、試合中は止める
+for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => { if (state === 'play') e.preventDefault(); }, { passive: false });
 let virt = { x: 0, y: 0 }, lastMouse = null;
 const capture = e => { try { glCanvas.setPointerCapture(e.pointerId); } catch (_) {} };
 const isLocked = () => document.pointerLockElement === glCanvas;
@@ -455,12 +457,19 @@ function endPointer(e) {
 }
 glCanvas.addEventListener('pointerup', endPointer);
 glCanvas.addEventListener('pointercancel', endPointer);
+let lastPadWheel = -1e9;
 // トラックパッド：二本指スワイプで視界を回す、ピンチで寄る/引く（Macでは wheel イベントとして届く）
 addEventListener('wheel', e => {
   if (state !== 'play' || paused) return;
   e.preventDefault();  // ページのスクロールやブラウザの拡大を止める
   const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? SH : 1;  // 行単位・ページ単位のホイールをピクセルにそろえる
   const dx = e.deltaX * k, dy = e.deltaY * k;
+  // ふつうのマウスのホイール（カチカチ回る方）は視界を回さず、寄る/引くだけにする。
+  // 見分け方：行/ページ単位、または横の動きなしで 120 の倍数ずつ届く。直前までトラックパッドらしい細かい動きが来ていたら二本指として扱う。
+  const wd = e.wheelDeltaY || 0, nowW = performance.now();
+  const notch = e.deltaMode !== 0 || (e.deltaX === 0 && wd !== 0 && wd % 120 === 0);
+  if (!notch) lastPadWheel = nowW;
+  if (notch && !e.ctrlKey && nowW - lastPadWheel > 400) { camDist = clamp(camDist + Math.sign(dy) * 0.6, 4.5, 12); if (T) T.input.wheelZoom = (T.input.wheelZoom || 0) + 1; return; }
   if (e.ctrlKey) { camDist = clamp(camDist + dy * 0.03, 4.5, 12); if (T) T.input.pinchZoom = (T.input.pinchZoom || 0) + 1; return; }
   // 指を動かした向きに視界が回る（ナチュラルスクロールが既定のMacに合わせる）
   rotateCam(-dx * 0.004, -dy * 0.003);
@@ -655,7 +664,7 @@ function updateFighter(f, inp, dt) {
           const dmg = [8, 9, 15][f.combo], kb = f.combo === 2 ? 14 : 4;
           hit = damage(o, f, dmg, { x: Math.sin(f.yaw) * kb, z: Math.cos(f.yaw) * kb, y: f.combo === 2 ? 7 : 0 }, 'slash');
         }
-        L('attack', { who: who(f), combo: f.combo + 1, dist: r2(dO), angle: r2(da), inReach, hit });
+        L('attack', { who: who(f), combo: f.combo + 1, dist: r2(dO), angle: r2(da), inReach, hit: online && f.id === 0 ? null : hit });  // オンラインでは当たりは相手が決めるので、ここでは分からない（hit_confirmed を見る）
       }
     }
     if (f.dashT <= 0) {
@@ -755,7 +764,7 @@ function update(rawDt) {
       b.line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), 40, 0.18, 5), new THREE.MeshBasicMaterial({ color: C.bolt }));
       scene.add(b.line);
       const t = fighters[1 - b.owner], bd = Math.hypot(t.pos.x - b.x, t.pos.z - b.z); let bh = false; if (bd < 2.9) bh = damage(t, fighters[b.owner], 24, null, 'zigzag');
-      L('bolt_strike', { from: b.owner === 0 ? 'player' : 'cpu', dist: r2(bd), hit: bh });
+      L('bolt_strike', { from: who(fighters[b.owner]), dist: r2(bd), hit: bh });
       dust(new THREE.Vector3(b.x, 0.2, b.z), C.bolt, 22, 10, 6); splat(b.x, b.z, '#fff7a8', 2.8);
     } else b.flash -= rawDt;
   }
@@ -869,7 +878,7 @@ let paused = false;
 const menuBtn = document.getElementById('menuBtn'), menuScreen = document.getElementById('menuScreen');
 function openMenu() {
   if (state !== 'play') return; paused = true; L('menu', { a: 'open', online }); try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {}
-  for (const k in keys) keys[k] = false; stroke = null; joy = null; chargeHold = null;
+  for (const k in keys) keys[k] = false; stroke = null; joy = null; chargeHold = null; camTouch = null;
   document.getElementById('menuNote').textContent = online ? 'オンライン対戦中は止まらへんで（相手は動いてる）' : 'ゲームは止まってるで';
   menuScreen.hidden = false;
 }
@@ -1036,7 +1045,7 @@ document.getElementById('backBtn').addEventListener('click', () => {
   state = 'title'; L('screen', { screen: 'title' }); document.getElementById('resultScreen').hidden = true; document.getElementById('titleScreen').hidden = false;
 });
 
-// ================= ログ：状態のスナップショット（0.1秒おき）と重さ（5秒おき） =================
+// ================= ログ：状態のスナップショット（ログサーバーでは0.1秒おき、それ以外は0.5秒おき）と重さ（5秒おき） =================
 let lastPInp = null, snapAcc = 0, perfAcc = 0;
 const newFr = () => ({ n: 0, sum: 0, max: 0, slow: 0 });
 let fr = newFr(), hist = [0, 0, 0, 0, 0, 0];
@@ -1051,7 +1060,7 @@ function logFrame(raw) {
   fr.n++; fr.sum += ms; fr.max = Math.max(fr.max, ms); if (ms > 25) fr.slow++;
   hist[ms <= 8 ? 0 : ms <= 17 ? 1 : ms <= 25 ? 2 : ms <= 33 ? 3 : ms <= 50 ? 4 : 5]++;
   snapAcc += raw; perfAcc += raw;
-  if (snapAcc >= 0.1) {
+  if (snapAcc >= (PL.mode === 'server' ? 0.1 : 0.5)) {  // ローカルのログサーバー以外では間引く（保存先やメモリを食いすぎないように）
     snapAcc = 0;
     const [p, c] = fighters, sc = c.pos.clone().setY(c.pos.y + 1.2).project(camera), inp = PL.takeInput();
     L('snap', { p: fSnap(p), c: fSnap(c), dist: r2(dist2(p.pos, c.pos)), cpuOnScreen: sc.z < 1 && Math.abs(sc.x) <= 1 && Math.abs(sc.y) <= 1,

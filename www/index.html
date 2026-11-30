@@ -244,7 +244,7 @@ let T = null, RS = null, saving = Promise.resolve();
 const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0,
   chargeSec: 0, blocked: 0, casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0 });
 function telemetryStart() {
-  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.5-3d',
+  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.6-3d',
     difficulty: ['やさしい', 'ふつう', 'つよい'][difficulty],
     device: { touch: touchUI, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, ua: navigator.userAgent.slice(0, 140) },
     input: { pointerLock: 0, dragCam: 0, keysMove: 0 }, rounds: [], strokes: { tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 },
@@ -689,13 +689,50 @@ function drawUI() {
     u.beginPath(); stroke.pts.forEach((q, i) => i ? u.lineTo(q.x, q.y) : u.moveTo(q.x, q.y)); u.stroke(); u.globalAlpha = 1;
   }
   if (stroke && stroke.id !== undefined && !touchUI) txt('まっすぐ＝砲　まる＝シールド　ジグザグ＝いなずま', SW / 2, SH * 0.2, 16 * s, CSS.p1);
-  if (!touchUI && !stroke && p.ki >= SKILL_COST && !roundOver) txt('技が出せる！ Q を押しながらマウスで描く', pad, 84 * s, 14 * s, CSS.shield, 'left');
+  drawCommands(p, s, pad);
   if (drawMode && !stroke) txt('描いてな！（まっすぐ／まる／ジグザグ）', SW / 2, SH * 0.25, 18 * s, CSS.p1);
   // 照準の点
   if (!touchUI) { u.fillStyle = 'rgba(244,241,230,0.6)'; u.beginPath(); u.arc(SW / 2, SH / 2, 2.5, 0, 7); u.fill(); }
   if (touchUI) drawTouch(s);
   else if (!isLocked()) txt('クリックでマウス操作（Escで解除）　Q押しながら描く', SW / 2, SH - 22, 14 * s, CSS.dim);
   if (roundTimer > 0) { u.fillStyle = 'rgba(0,0,0,0.3)'; u.fillRect(0, SH / 2 - 50 * s, SW, 100 * s); txt(roundMsg, SW / 2, SH / 2, 56 * s, roundMsg === '一本とられた…' ? CSS.p2 : CSS.p1); }
+}
+// 技のコマンド表（常に表示。Hキーで小さくできる）
+let showCmd = true;
+addEventListener('keydown', e => { if (e.code === 'KeyH' && !e.repeat) showCmd = !showCmd; });
+function glyph(kind, x, y, r, color) {
+  u.strokeStyle = color; u.lineWidth = 2.5; u.lineCap = u.lineJoin = 'round'; u.beginPath();
+  if (kind === 'line') { u.moveTo(x - r, y + r * 0.5); u.lineTo(x + r, y - r * 0.5); }
+  else if (kind === 'circle') { u.arc(x, y, r * 0.8, 0.3, Math.PI * 2 + 0.1); }
+  else { u.moveTo(x - r, y + r * 0.6); u.lineTo(x - r * 0.4, y - r * 0.6); u.lineTo(x + r * 0.2, y + r * 0.6); u.lineTo(x + r, y - r * 0.6); }
+  u.stroke();
+}
+function drawCommands(p, s, pad) {
+  const fs = touchUI ? Math.max(9, 10 * s) : Math.max(11, 13 * s), lh = fs * 1.55, x0 = pad, y0 = 84 * s;
+  const canSkill = p.ki >= SKILL_COST, canBig = p.ki >= BIG_JUMP_COST;
+  if (!showCmd) { txt('H：技の表を出す', x0, y0 + lh / 2, fs, CSS.dim, 'left', 'normal'); return; }
+  const skills = touchUI
+    ? [['line', '「描く」→ まっすぐ', 'チョーク砲'], ['circle', '「描く」→ まる', 'シールド'], ['zigzag', '「描く」→ ジグザグ', 'いなずま']]
+    : [['line', 'Q押しながら まっすぐ', 'チョーク砲'], ['circle', 'Q押しながら まる', 'シールド'], ['zigzag', 'Q押しながら ジグザグ', 'いなずま']];
+  const basics = touchUI
+    ? [['空中で攻撃', 'チョーク弾'], ['空中でジャンプ', '大ジャンプ（気20）'], ['ため 長押し', '気をためる']]
+    : [['左クリック連打', '3連コンボ'], ['空中で左クリック', 'チョーク弾'], ['Space ×2', '大ジャンプ（気20）'], ['Shift', 'ダッシュ（むてき）'], ['E 長押し', '気をためる']];
+  const w = fs * 19, h = lh * (skills.length + basics.length + 2) + 10;
+  u.fillStyle = 'rgba(10,22,16,0.55)'; u.fillRect(x0 - 6, y0, w, h);
+  u.strokeStyle = 'rgba(244,241,230,0.35)'; u.lineWidth = 1.5; u.strokeRect(x0 - 6, y0, w, h);
+  let y = y0 + lh * 0.75;
+  txt(canSkill ? '◆ 気の技（今出せる！）' : '◆ 気の技（気が半分いる）', x0, y, fs, canSkill ? CSS.p1 : CSS.dim, 'left'); y += lh;
+  for (const [k, cmd, name] of skills) {
+    const col = canSkill ? CSS.chalk : CSS.dim;
+    glyph(k, x0 + fs * 0.8, y, fs * 0.6, canSkill ? CSS.p1 : CSS.dim);
+    txt(cmd, x0 + fs * 2, y, fs, col, 'left', 'normal'); txt(name, x0 + w - 16, y, fs, col, 'right'); y += lh;
+  }
+  txt('◆ きほん', x0, y, fs, CSS.dim, 'left'); y += lh;
+  for (const [cmd, name] of basics) {
+    const dim = name.startsWith('大ジャンプ') && !canBig;
+    txt(cmd, x0 + fs * 0.4, y, fs, dim ? CSS.dim : CSS.chalk, 'left', 'normal'); txt(name, x0 + w - 16, y, fs, dim ? CSS.dim : CSS.chalk, 'right'); y += lh;
+  }
+  if (!touchUI) txt('H：この表をかくす', x0 + w - 16, y0 + h + fs, fs * 0.85, CSS.dim, 'right', 'normal');
 }
 function drawTouch(s) {
   const B = touchButtons(); u.globalAlpha = 0.6; u.lineWidth = 3;

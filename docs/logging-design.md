@@ -115,6 +115,9 @@ tools/log-report.mjs … 1セッション分を読んで要点を表示
 | `reflect` | シールドで弾をはね返した |
 | `bullet_end` | 弾が消えた理由（hit/ground/out/expired） |
 | `bolt_strike` | いなずまが落ちた、当たったか |
+| `bolt_aim` | いなずまを出したときの、ねらいのずれ（`off` m）と落ちるまでの時間（`delay` 秒）。遠いほど大きい（v0.14b） |
+| `wave_end` | バツ斬りが終わった。`went`（進んだ距離）、`dmg`、`end`：hit／shield／faded（消えた）／out（場外）（v0.14b） |
+| `spike_step` | とげ山をふんだ。`hit`：ダメージが入ったか（v0.14b） |
 | `ko` | KOされた側、原因 |
 
 ### 5.5 CPU の考え
@@ -151,9 +154,9 @@ main 側のログ（localStorage の最新30試合・「ログをコピー」ボ
 
 | type | 中身 |
 | --- | --- |
-| `pips` | チョークの出入り。`op`：`spend`（`what` に step/bigJump/line/circle/zigzag、`n` に払った量、`before`）／`cap`（10マスで満タンになった） |
+| `pips` | チョークの出入り。`op`：`spend`（`what` に step/bigJump/line/circle/vee/zigzag/cross、`n` に払った量、`before`）／`cap`（10マスで満タンになった） |
 | `overflow` | ラウンドの終わりに、満タンで止まっていた秒数（両者） |
-| `round_phase` | `last-spurt`（残り20秒）／`overtime`（延長）／`redo`（延長でも決まらずやり直し） |
+| `round_phase` | `x2`（残り30秒・2倍タイム）／`x3`（残り10秒・3倍タイム）／`overtime`（延長）／`redo`（延長でも決まらずやり直し） |
 
 `round_end` に `overtime` と `overflowSec`、`koBy` に `time`（時間切れ）や `sudden-<種類>`（延長で先に当てた）が入る。チョークは 0〜10 なので、ログの `ki` は小数2桁で残す。
 

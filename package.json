@@ -1,10 +1,12 @@
 {
   "name": "chalk-duel",
-  "version": "0.1.0",
+  "version": "0.7.0",
   "private": true,
   "description": "チョーク決闘 - 黒板の中で戦う1対1アクション",
   "scripts": {
     "start": "npx serve www",
+    "play:log": "node tools/log-server.mjs",
+    "log:report": "node tools/log-report.mjs",
     "ios:add": "npx cap add ios",
     "ios:sync": "npx cap sync ios",
     "ios:open": "npx cap open ios"

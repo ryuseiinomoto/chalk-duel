@@ -33,7 +33,10 @@ if (of('left_midway').length) console.log(`  途中でやめた: ${of('left_midw
 
 console.log('\n■ あなたの攻撃');
 const atk = of('attack').filter(e => e.who === 'player');
-console.log(`  近接 ${atk.length}回 届いた ${pct(atk.filter(e => e.inReach).length, atk.length)} 当たった ${pct(atk.filter(e => e.hit).length, atk.length)}`);
+// オンラインでは当たりは相手側が決める（attack.hit は null）ので、相手から届いた知らせ（hit_confirmed）で数える
+const atkOnline = atk.filter(e => e.hit === null).length, slashConfirmed = of('hit_confirmed').filter(e => e.kind === 'slash').length;
+const atkHits = atk.filter(e => e.hit).length + (atkOnline ? slashConfirmed : 0);
+console.log(`  近接 ${atk.length}回 届いた ${pct(atk.filter(e => e.inReach).length, atk.length)} 当たった ${pct(atkHits, atk.length)}`);
 // v0.14c：近い間合いのじゃんけん（オフラインの斬るは attack ではなく act で記録される）
 const acts = of('act'), rps = of('rps');
 if (acts.length || rps.length) {
@@ -51,7 +54,7 @@ if (acts.length || rps.length) {
 const dmg = of('damage');
 for (const side of ['player', 'cpu', 'opponent']) {
   const d = dmg.filter(e => e.from === side), byKind = {};
-  if (side !== 'player' && !d.length) continue;
+  if (!d.length && (side !== 'player' || atkOnline)) continue;
   d.forEach(e => byKind[e.kind] = (byKind[e.kind] || 0) + e.dmg);
   const label = { player: 'あなた→相手', cpu: 'CPU→あなた', opponent: '対戦相手→あなた' }[side];
   console.log(`  ${label} 合計 ${d.reduce((a, e) => a + e.dmg, 0)}ダメージ`, JSON.stringify(byKind));

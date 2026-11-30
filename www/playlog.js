@@ -4,6 +4,8 @@
 // ファイルを直接開いたときはメモリに貯めて F9 でダウンロードできる。
 (() => {
   'use strict';
+  // ?log=0 を付けて開くと、詳しいログを取らない（ゲーム本体は PlayLog が無くても動く）
+  try { if (new URLSearchParams(location.search).get('log') === '0') return; } catch (_) {}
   const T0 = performance.now();
   const sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const MAX_KEEP = 200000, BATCH = 300, FLUSH_MS = 2000;
@@ -106,8 +108,10 @@
 
   // ---- 生の入力 ----
   const downAt = {};
-  addEventListener('keydown', e => { if (e.repeat) return; downAt[e.code] = performance.now(); ev('key', { a: 'down', code: e.code }); }, true);
-  addEventListener('keyup', e => { const t = downAt[e.code]; delete downAt[e.code]; ev('key', { a: 'up', code: e.code, heldMs: t ? Math.round(performance.now() - t) : null }); }, true);
+  // 入力欄（部屋コードなど）に打っている間のキーは記録しない
+  const typing = e => { const t = e.target; return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable); };
+  addEventListener('keydown', e => { if (e.repeat || typing(e)) return; downAt[e.code] = performance.now(); ev('key', { a: 'down', code: e.code }); }, true);
+  addEventListener('keyup', e => { if (typing(e)) return; const t = downAt[e.code]; delete downAt[e.code]; ev('key', { a: 'up', code: e.code, heldMs: t ? Math.round(performance.now() - t) : null }); }, true);
   const ptr = a => e => ev('pointer', { a, kind: e.pointerType, btn: e.button, id: e.pointerId, x: Math.round(e.clientX), y: Math.round(e.clientY),
     locked: !!document.pointerLockElement, target: e.target && (e.target.id || e.target.tagName) });
   addEventListener('pointerdown', ptr('down'), true); addEventListener('pointerup', ptr('up'), true); addEventListener('pointercancel', ptr('cancel'), true);

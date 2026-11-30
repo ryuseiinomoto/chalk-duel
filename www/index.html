@@ -264,6 +264,20 @@ function dust(p, color, n = 10, spd = 6, up = 4) {
 }
 let bullets = [], bolts = [], popups = [];
 const bulletGeo = new THREE.SphereGeometry(1, 14, 10);
+// いなずまの形と色は使い回す（撃つたびに作ると、初回に一瞬止まる）
+const boltRingGeo = new THREE.RingGeometry(BAL.bolt.r - 0.4, BAL.bolt.r, 40);  // v0.14b：半径は BAL.bolt.r
+const boltRingMat = new THREE.MeshBasicMaterial({ color: C.bolt, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
+const boltLineMat = new THREE.MeshBasicMaterial({ color: C.bolt });
+// 開いたときに、効果の絵の準備を先にすませる
+function warmUpEffects() {
+  const tmp = new THREE.Group();
+  tmp.add(new THREE.Mesh(boltRingGeo, boltRingMat), new THREE.Mesh(partGeo, boltLineMat));
+  for (const c of [C.bolt, C.chalk, C.p1, C.p2, C.shield]) tmp.add(new THREE.Mesh(partGeo, partMat(c)));
+  scene.add(tmp);
+  try { renderer.compile(scene, camera); } catch (e) {}
+  scene.remove(tmp);
+}
+warmUpEffects();
 function spawnBullet(f, target, speed, dmg, r, kind) {
   const from = f.pos.clone().add(new THREE.Vector3(0, 1.3, 0));
   const to = target.pos.clone().add(new THREE.Vector3(0, 1.0, 0));
@@ -287,7 +301,7 @@ function spawnBolt(f, target) {
   return { off: e, delay };
 }
 function addBolt(owner, x, z, delay = BAL.bolt.delayNear) {
-  const r = BAL.bolt.r, ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.4, r, 40), new THREE.MeshBasicMaterial({ color: C.bolt, transparent: true, opacity: 0.6, side: THREE.DoubleSide }));
+  const ring = new THREE.Mesh(boltRingGeo, boltRingMat);
   ring.rotation.x = -Math.PI / 2; ring.position.set(x, 0.05, z); scene.add(ring);
   bolts.push({ x, z, t: delay, owner, ring, line: null, flash: 0 });
 }
@@ -482,7 +496,7 @@ function endCam2(id) {
   // 残った1本はそのまま視界を回す指として続ける（離しても攻撃にはしない）
   if (touchIds.has(rest.id)) camTouch = { id: rest.id, x: rest.x, y: rest.y, sx: rest.x, sy: rest.y, t: 0, moved: true };
 }
-// iPhone の Safari は user-scalable=no を無視してページを拡大することがあるので止める
+// iPhone の Safari は user-scalable=no を無視してページを拡大することがあるので、試合中は止める
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => { if (state === 'play') e.preventDefault(); }, { passive: false });
 let virt = { x: 0, y: 0 }, lastMouse = null;
 const capture = e => { try { glCanvas.setPointerCapture(e.pointerId); } catch (_) {} };
@@ -596,12 +610,19 @@ function endPointer(e) {
 }
 glCanvas.addEventListener('pointerup', endPointer);
 glCanvas.addEventListener('pointercancel', endPointer);
+let lastPadWheel = -1e9;
 // トラックパッド：二本指スワイプで視界を回す、ピンチで寄る/引く（Macでは wheel イベントとして届く）
 addEventListener('wheel', e => {
   if (state !== 'play' || paused) return;
   e.preventDefault();  // ページのスクロールやブラウザの拡大を止める
   const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? SH : 1;  // 行単位・ページ単位のホイールをピクセルにそろえる
   const dx = e.deltaX * k, dy = e.deltaY * k;
+  // ふつうのマウスのホイール（カチカチ回る方）は視界を回さず、寄る/引くだけにする。
+  // 見分け方：行/ページ単位、または横の動きなしで 120 の倍数ずつ届く。直前までトラックパッドらしい細かい動きが来ていたら二本指として扱う。
+  const wd = e.wheelDeltaY || 0, nowW = performance.now();
+  const notch = e.deltaMode !== 0 || (e.deltaX === 0 && wd !== 0 && wd % 120 === 0);
+  if (!notch) lastPadWheel = nowW;
+  if (notch && !e.ctrlKey && nowW - lastPadWheel > 400) { camDist = clamp(camDist + Math.sign(dy) * 0.6, 4.5, 12); if (T) T.input.wheelZoom = (T.input.wheelZoom || 0) + 1; return; }
   if (e.ctrlKey) { camDist = clamp(camDist + dy * 0.03, 4.5, 12); if (T) T.input.pinchZoom = (T.input.pinchZoom || 0) + 1; return; }
   // 指を動かした向きに視界が回る（ナチュラルスクロールが既定のMacに合わせる）
   rotateCam(-dx * 0.004, -dy * 0.003);
@@ -1065,7 +1086,7 @@ function updateFighter(f, inp, dt) {
           const dmg = [8, 9, 15][f.combo], kb = f.combo === 2 ? 14 : 4;
           hit = damage(o, f, dmg, { x: Math.sin(f.yaw) * kb, z: Math.cos(f.yaw) * kb, y: f.combo === 2 ? 7 : 0 }, 'slash');
         }
-        L('attack', { who: who(f), combo: f.combo + 1, dist: r2(dO), angle: r2(da), inReach, hit });
+        L('attack', { who: who(f), combo: f.combo + 1, dist: r2(dO), angle: r2(da), inReach, hit: online && f.id === 0 ? null : hit });  // オンラインでは当たりは相手が決めるので、ここでは分からない（hit_confirmed を見る）
       }
     }
     if (inp.erase && !online && f.onGround) startErase(f, o);
@@ -1185,14 +1206,14 @@ function update(rawDt) {
     else if (!b.line) {
       sfx('zap'); shake = 0.4; b.flash = 0.3;
       const pts = []; for (let y = 16; y > 0; y -= 2) pts.push(new THREE.Vector3(b.x + rand(-0.8, 0.8), y, b.z + rand(-0.8, 0.8))); pts.push(new THREE.Vector3(b.x, 0, b.z));
-      b.line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), 40, 0.18, 5), new THREE.MeshBasicMaterial({ color: C.bolt }));
+      b.line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), 40, 0.18, 5), boltLineMat);
       scene.add(b.line);
       const t = fighters[1 - b.owner], bd = Math.hypot(t.pos.x - b.x, t.pos.z - b.z); let bh = false; if (bd < BAL.bolt.r + 0.3) bh = damage(t, fighters[b.owner], BAL.bolt.dmg, null, 'zigzag');
-      L('bolt_strike', { from: b.owner === 0 ? 'player' : 'cpu', dist: r2(bd), hit: bh });
+      L('bolt_strike', { from: who(fighters[b.owner]), dist: r2(bd), hit: bh });
       dust(new THREE.Vector3(b.x, 0.2, b.z), C.bolt, 22, 10, 6); splat(b.x, b.z, '#fff7a8', 2.8);
     } else b.flash -= rawDt;
   }
-  bolts = bolts.filter(b => { if (!b.line || b.flash > 0) return true; scene.remove(b.ring); scene.remove(b.line); return false; });
+  bolts = bolts.filter(b => { if (!b.line || b.flash > 0) return true; scene.remove(b.ring); scene.remove(b.line); b.line.geometry.dispose(); return false; });
   // バツ斬り：進むほど小さく弱くなる。シールドで止まる、ステップ中はすり抜ける
   for (const w of waves) {
     const step = BAL.cross.speed * dt; w.m.position.addScaledVector(w.dir, step); w.went += step;
@@ -1557,7 +1578,7 @@ document.getElementById('backBtn').addEventListener('click', () => {
   state = 'title'; L('screen', { screen: 'title' }); document.getElementById('resultScreen').hidden = true; document.getElementById('titleScreen').hidden = false;
 });
 
-// ================= ログ：状態のスナップショット（0.1秒おき）と重さ（5秒おき） =================
+// ================= ログ：状態のスナップショット（ログサーバーでは0.1秒おき、それ以外は0.5秒おき）と重さ（5秒おき） =================
 let lastPInp = null, snapAcc = 0, perfAcc = 0;
 const newFr = () => ({ n: 0, sum: 0, max: 0, slow: 0 });
 let fr = newFr(), hist = [0, 0, 0, 0, 0, 0];
@@ -1573,7 +1594,7 @@ function logFrame(raw) {
   fr.n++; fr.sum += ms; fr.max = Math.max(fr.max, ms); if (ms > 25) fr.slow++;
   hist[ms <= 8 ? 0 : ms <= 17 ? 1 : ms <= 25 ? 2 : ms <= 33 ? 3 : ms <= 50 ? 4 : 5]++;
   snapAcc += raw; perfAcc += raw;
-  if (snapAcc >= 0.1) {
+  if (snapAcc >= (PL.mode === 'server' ? 0.1 : 0.5)) {  // ローカルのログサーバー以外では間引く（保存先やメモリを食いすぎないように）
     snapAcc = 0;
     const [p, c] = fighters, sc = c.pos.clone().setY(c.pos.y + 1.2).project(camera), inp = PL.takeInput();
     L('snap', { p: fSnap(p), c: fSnap(c), dist: r2(dist2(p.pos, c.pos)), cpuOnScreen: sc.z < 1 && Math.abs(sc.x) <= 1 && Math.abs(sc.y) <= 1,

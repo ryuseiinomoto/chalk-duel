@@ -229,6 +229,7 @@ const bulletGeo = new THREE.SphereGeometry(1, 14, 10);
 function spawnBullet(f, target, speed, dmg, r, kind) {
   const from = f.pos.clone().add(new THREE.Vector3(0, 1.3, 0));
   const to = target.pos.clone().add(new THREE.Vector3(0, 1.0, 0));
+  if (f.id === 1 && !online) { const e = (kind === 'air' ? [3.2, 2.2, 0.9] : [1.8, 1.2, 0.4])[difficulty]; to.x += rand(-e, e); to.z += rand(-e, e); }  // CPUはねらいを少し外す
   const v = to.sub(from).normalize().multiplyScalar(speed);
   const id = online && f.id === 0 ? (net.host ? 'h' : 'g') + (bulletSeq++) : null;
   addBullet(f.id, from, v, dmg, r, kind, id);
@@ -292,7 +293,7 @@ let ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 };
 const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0,
   chargeSec: 0, blocked: 0, casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0 });
 function telemetryStart() {
-  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.10-3d',
+  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.11-3d',
     difficulty: online ? 'オンライン対戦' : ['やさしい', 'ふつう', 'つよい'][difficulty],
     device: { touch: touchUI, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, ua: navigator.userAgent.slice(0, 140) },
     input: { pointerLock: 0, dragCam: 0, keysMove: 0 }, rounds: [], strokes: { tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 },
@@ -516,8 +517,8 @@ function knockOut(t) {
 // ================= CPU =================
 const AI = [
   { react: 0.3, aggro: 0.6, skill: 0.35, guard: 0.25, speed: 0.85, jump: 0.15 },
-  { react: 0.2, aggro: 0.75, skill: 0.55, guard: 0.5, speed: 0.95, jump: 0.3 },
-  { react: 0.1, aggro: 0.9, skill: 0.9, guard: 0.85, speed: 1, jump: 0.45 },
+  { react: 0.26, aggro: 0.65, skill: 0.4, guard: 0.35, speed: 0.9, jump: 0.2 },
+  { react: 0.14, aggro: 0.85, skill: 0.75, guard: 0.7, speed: 1, jump: 0.4 },
 ];
 function cpuInput(f, o, dt) {
   const P = AI[difficulty], s = f.ai, inp = { mx: s.mx, mz: s.mz, attack: false, dash: false, jump: false, charge: false };
@@ -583,12 +584,12 @@ function updateFighter(f, inp, dt) {
     }
     if (inp.dash && f.dashCd <= 0) {
       let dx = inp.mx, dz = inp.mz; if (!dx && !dz) { dx = Math.sin(f.yaw); dz = Math.cos(f.yaw); }
-      const m = Math.hypot(dx, dz); f.vel.x = dx / m * DASH; f.vel.z = dz / m * DASH; f.dashT = 0.16; f.dashCd = 0.55; sfx('dash'); if (st) st.dashes++;
+      const m = Math.hypot(dx, dz); f.vel.x = dx / m * DASH; f.vel.z = dz / m * DASH; f.dashT = 0.16; f.dashCd = 0.55; sfx('dash'); if (st) st.dashes++; if (f.id === 0 && st && st.dashes <= 2) popup(f, 'ダッシュ！（一瞬むてき）', f.css, 20);
       dust(f.pos.clone().setY(0.2), C.chalk, 6, 3, 1);
     }
     if (inp.attack) {
       if (!f.onGround) {
-        if (f.airCd <= 0) { f.airCd = 0.4; f.yaw = toO; spawnBullet(f, o, 26, 9, 0.3, 'air'); sfx('shot'); if (st) st.airShots++; }
+        if (f.airCd <= 0) { f.airCd = f.id === 1 && !online ? [1.3, 0.9, 0.5][difficulty] : 0.4; f.yaw = toO; spawnBullet(f, o, 26, 9, 0.3, 'air'); sfx('shot'); if (st) st.airShots++; }
       } else if (f.atkCd <= 0) {
         if (dO < 9) f.yaw = toO;  // 近ければ自動で相手の方を向く
         f.combo = f.comboT > 0 ? (f.combo + 1) % 3 : 0; f.comboT = 0.65; f.atkCd = f.combo === 2 ? 0.45 : 0.24; f.swing = 0.2; sfx('swing'); if (st) st.attacks++;
@@ -897,6 +898,16 @@ function drawUI() {
   }
   if (stroke && stroke.id !== undefined && !touchUI) txt('まっすぐ＝砲　まる＝シールド　ジグザグ＝いなずま', SW / 2, SH * 0.2, 16 * s, CSS.p1);
   drawCommands(p, s, pad);
+  // よけ方のヒント：いなずまの輪の中にいる／弾が飛んできているとき
+  if (!roundOver && !p.ko) {
+    const inBolt = bolts.some(b => b.owner !== 0 && !b.line && Math.hypot(b.x - p.pos.x, b.z - p.pos.z) < 3.2);
+    const shot = bullets.some(b => b.owner !== 0 && b.kind === 'line' && b.m.position.distanceTo(p.pos) < 12);
+    if (inBolt || shot) {
+      const blink = Math.sin(performance.now() / 70) > -0.3;
+      if (blink) txt(touchUI ? '「ダッシュ」でよけろ！' : 'Shift（ダッシュ）でよけろ！', SW / 2, SH * 0.72, 24 * s, '#fff7a8');
+      if (T) T.input.dodgeHints = (T.input.dodgeHints || 0) + 1;
+    }
+  }
   if (drawMode && !stroke) txt('描いてな！（まっすぐ／まる／ジグザグ）', SW / 2, SH * 0.25, 18 * s, CSS.p1);
   // 照準の点
   if (!touchUI) { u.fillStyle = 'rgba(244,241,230,0.6)'; u.beginPath(); u.arc(SW / 2, SH / 2, 2.5, 0, 7); u.fill(); }

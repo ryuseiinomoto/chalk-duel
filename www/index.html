@@ -281,12 +281,18 @@ let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
 const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
-const netEvent = (ev, extra) => { if (sessionLog.netEvents.length < 200) sessionLog.netEvents.push(Object.assign({ at: new Date().toISOString().slice(11, 23), ev }, extra || {})); };
+// 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
+try { const old = JSON.parse(localStorage.getItem('chalkduel-log') || 'null');
+  if (old && Array.isArray(old.matches)) sessionLog.matches = old.matches.slice(-29);
+  if (old && Array.isArray(old.netEvents)) sessionLog.netEvents = old.netEvents.slice(-120);
+} catch (e) {}
+function persistLog() { try { localStorage.setItem('chalkduel-log', JSON.stringify(sessionLog)); } catch (e) {} }
+const netEvent = (ev, extra) => { if (sessionLog.netEvents.length >= 200) sessionLog.netEvents.shift(); sessionLog.netEvents.push(Object.assign({ at: new Date().toISOString().slice(5, 23), ev }, extra || {})); persistLog(); };
 let ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 };
 const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0,
   chargeSec: 0, blocked: 0, casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0 });
 function telemetryStart() {
-  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.8-3d',
+  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.9-3d',
     difficulty: online ? 'オンライン対戦' : ['やさしい', 'ふつう', 'つよい'][difficulty],
     device: { touch: touchUI, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, ua: navigator.userAgent.slice(0, 140) },
     input: { pointerLock: 0, dragCam: 0, keysMove: 0 }, rounds: [], strokes: { tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 },

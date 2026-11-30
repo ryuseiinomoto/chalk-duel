@@ -24,6 +24,7 @@
   button { font:inherit; font-size:clamp(18px,2.6vw,28px); font-weight:700; color:var(--chalk); background:transparent;
     border:3px solid var(--chalk); border-radius:6px; padding:10px 26px; cursor:pointer; }
   button:hover, button:focus-visible { color:var(--p1); border-color:var(--p1); outline:none; }
+  .logBtn { font-size:clamp(12px,1.6vw,16px); border-width:2px; opacity:0.8; padding:6px 16px; }
   #onlineRow button { font-size:clamp(14px,2vw,20px); border-width:2px; }
   input { font:inherit; font-size:clamp(14px,2vw,20px); width:7em; text-align:center; color:var(--chalk); background:rgba(0,0,0,0.3); border:2px solid var(--chalk); border-radius:6px; padding:10px; }
   #netStatus { color:var(--p1); min-height:1.7em; }
@@ -55,17 +56,25 @@
       <button id="joinBtn">部屋に入る</button>
     </div>
     <div class="how" id="netStatus"></div>
+    <div class="btns"><button class="logBtn">ログをコピー</button></div>
   </div>
   <button id="menuBtn" hidden aria-label="メニュー">≡ メニュー</button>
   <div class="overlay" id="menuScreen" hidden>
     <div class="sub">メニュー</div>
     <div class="how" id="menuNote">ゲームは止まってるで</div>
     <div class="btns"><button id="resumeBtn">つづける</button><button id="quitBtn">やめてタイトルへ</button></div>
+    <div class="btns"><button class="logBtn">ログをコピー</button></div>
+  </div>
+  <div class="overlay" id="logScreen" hidden style="z-index:5">
+    <div class="how">自動でコピーできへんかった。下を全部選んでコピーしてな</div>
+    <textarea id="logText" readonly style="width:min(90%,700px);height:45%;font-size:11px"></textarea>
+    <div class="btns"><button id="logClose">とじる</button></div>
   </div>
   <div class="overlay" id="resultScreen" hidden>
     <div class="big" id="resultText">しょうり！</div>
     <div class="sub" id="resultScore">3 - 0</div>
     <div class="btns"><button id="againBtn">もう一回</button><button id="backBtn">タイトルへ</button></div>
+    <div class="btns"><button class="logBtn">ログをコピー</button></div>
   </div>
 </div>
 <script src="vendor/three.min.js"></script>
@@ -271,18 +280,25 @@ let online = false, net = null, netTick = 0, lastHeard = 0;
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
+const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
+const netEvent = (ev, extra) => { if (sessionLog.netEvents.length < 200) sessionLog.netEvents.push(Object.assign({ at: new Date().toISOString().slice(11, 23), ev }, extra || {})); };
+let ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 };
 const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0,
   chargeSec: 0, blocked: 0, casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0 });
 function telemetryStart() {
-  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.7-3d',
+  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.8-3d',
     difficulty: online ? 'オンライン対戦' : ['やさしい', 'ふつう', 'つよい'][difficulty],
     device: { touch: touchUI, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, ua: navigator.userAgent.slice(0, 140) },
     input: { pointerLock: 0, dragCam: 0, keysMove: 0 }, rounds: [], strokes: { tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 },
     failedStrokes: [], errors: [], finished: false, result: null };
+  if (online) { ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 }; T.net = { role: net.host ? 'host' : 'guest', pingAvgMs: null, pingMaxMs: null, pingSamples: 0, stateMsgs: 0, maxGapMs: 0, gapsOver300ms: 0, hitsSent: 0, hitsReported: 0 }; }
+  sessionLog.matches.push(T); if (sessionLog.matches.length > 30) sessionLog.matches.shift();
 }
 function roundStatsStart() { RS = { t0: performance.now(), p: newSide(), c: newSide(), koBy: null, fpsMin: 999, frames: 0, slowFrames: 0 }; }
 function saveLog(final) {
   if (!T) return; T.updatedAt = new Date().toISOString(); T.score = score.slice(); if (final) T.finished = true;
+  if (T.net && ping.n) { T.net.pingAvgMs = Math.round(ping.sum / ping.n); T.net.pingMaxMs = Math.round(ping.max); T.net.pingSamples = ping.n; }
+  try { localStorage.setItem('chalkduel-log', JSON.stringify(sessionLog)); } catch (e) {}
   if (!db) return; const data = JSON.parse(JSON.stringify(T));
   saving = saving.then(() => db.collection('playlogs').doc(T.matchId).set(data)).catch(() => {});
 }
@@ -479,7 +495,7 @@ function damage(t, src, dmg, kb, kind) {
   if (src) src.ki = Math.min(KI_MAX, src.ki + 10);
   sfx('hit'); dust(t.pos.clone().setY(1.2), t.color, 12, 8); splat(t.pos.x, t.pos.z, t.css, 1.2);
   popups.push({ p: t.pos.clone().add(new THREE.Vector3(rand(-0.3, 0.3), 2.5, 0)), text: '-' + dmg, color: CSS.chalk, life: 0.8, size: 24 });
-  if (online) netSend({ t: 'hit', dmg, kind });
+  if (online) { netSend({ t: 'hit', dmg, kind }); if (T && T.net) T.net.hitsSent++; }
   if (t.hp <= 0) { t.hp = 0; knockOut(t); }
   return true;
 }
@@ -649,6 +665,7 @@ function update(rawDt) {
   if (online) {
     updateRemote(c, dt);
     netTick -= rawDt;
+    ping.timer -= rawDt; if (ping.timer <= 0) { ping.timer = 2; netSend({ t: 'ping', ts: performance.now() }); }
     if (netTick <= 0) { netTick = 0.05; netSend({ t: 's', p: p.pos.toArray(), v: p.vel.toArray(), yaw: p.yaw, hp: p.hp, ki: p.ki, sh: p.shield, inv: p.inv, ch: p.charging, g: p.onGround }); }
     if (performance.now() - lastHeard > 6000) { netLost('相手との接続が切れたで'); return; }
   } else updateFighter(c, roundOver || roundTimer > 0 ? { mx: 0, mz: 0 } : cpuInput(c, p, dt), dt);
@@ -680,7 +697,7 @@ function update(rawDt) {
 }
 // ================= ネット対戦 =================
 function netSend(o) { if (net) { try { net.send(o); } catch (e) {} } }
-const setStatus = t => { document.getElementById('netStatus').textContent = t; };
+const setStatus = t => { document.getElementById('netStatus').textContent = t; if (t) netEvent('status', { text: t }); };
 function updateRemote(f, dt) {
   for (const k of ['swing', 'flash', 'stun', 'comboT']) f[k] = Math.max(0, f[k] - dt);
   if (f.netT) {
@@ -692,7 +709,12 @@ function updateRemote(f, dt) {
 }
 function onNet(m) {
   if (!m || typeof m !== 'object') return;
-  lastHeard = performance.now();
+  const nowT = performance.now();
+  if (m.t === 'ping') { netSend({ t: 'pong', ts: m.ts }); return; }
+  if (m.t === 'pong') { const rtt = nowT - m.ts; if (rtt >= 0 && rtt < 10000) { ping.n++; ping.sum += rtt; ping.max = Math.max(ping.max, rtt); ping.last = rtt; } return; }
+  if (m.t === 's' && T && T.net && online && state === 'play') { const gap = nowT - lastHeard; T.net.stateMsgs++; if (gap > T.net.maxGapMs) T.net.maxGapMs = Math.round(gap); if (gap > 300) T.net.gapsOver300ms++; }
+  if (m.t === 'hit' && T && T.net) T.net.hitsReported++;
+  lastHeard = nowT;
   if (m.t === 'start') { if (net && !net.host) startMatch(0, true); return; }
   if (m.t === 'rematch') { if (net) startMatch(0, true); return; }
   if (m.t === 'bye') { netLost('相手が対戦をやめたで'); return; }
@@ -734,12 +756,14 @@ function onNet(m) {
   }
 }
 function netLost(msg) {
+  netEvent('lost', { msg: msg || 'quit', state, online }); if (T && !T.finished && online) { T.result = T.result || 'disconnected'; saveLog(false); }
   const was = online; online = false; if (net) { try { net.close(); } catch (e) {} } net = null;
   if (was || state !== 'play') { state = 'title'; paused = false; document.getElementById('menuScreen').hidden = true; document.getElementById('menuBtn').hidden = true; try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {}
     document.getElementById('resultScreen').hidden = true; document.getElementById('titleScreen').hidden = false; }
   setStatus(msg || '');
 }
 function netReady(tr) {
+  netEvent('connected', { role: tr.host ? 'host' : 'guest' });
   net = tr; lastHeard = performance.now();
   if (tr.host) { netSend({ t: 'start' }); startMatch(0, true); } else setStatus('つながった！はじまるで…');
 }
@@ -764,7 +788,8 @@ function openRoom(code, host) {
   setStatus(host ? '部屋を作ってる…' : '部屋をさがしてる…');
   peer.on('open', () => { if (host) setStatus(`部屋コード ${code}　これを友達に伝えてな。入ってくるのを待ってるで…`); else wire(peer.connect(id, { reliable: true })); });
   if (host) peer.on('connection', c => { if (net) { c.close(); return; } wire(c); });
-  peer.on('error', e => { const t = e && e.type;
+  peer.on('disconnected', () => netEvent('signal-disconnected'));
+  peer.on('error', e => { const t = e && e.type; netEvent('peer-error', { type: t });
     setStatus(t === 'unavailable-id' ? 'その部屋コードは使われてる。もう一回押してな' : t === 'peer-unavailable' ? 'その部屋が見つからへん。コードを確かめてな' : 'つながらへんかった（' + (t || 'エラー') + '）'); });
 }
 document.getElementById('hostBtn').addEventListener('click', () => { audio(); openRoom(String(Math.floor(1000 + Math.random() * 9000)), true); });
@@ -791,6 +816,15 @@ menuBtn.addEventListener('click', openMenu);
 document.getElementById('resumeBtn').addEventListener('click', closeMenu);
 document.getElementById('quitBtn').addEventListener('click', quitMatch);
 addEventListener('keydown', e => { if (e.repeat || state !== 'play') return; if (e.code === 'KeyP' || e.code === 'KeyM') { paused ? closeMenu() : openMenu(); } });
+
+document.querySelectorAll('.logBtn').forEach(b => b.addEventListener('click', async () => {
+  if (T) saveLog(false);
+  const text = '```json\n' + JSON.stringify(sessionLog) + '\n```';
+  const done = () => { const o = b.textContent; b.textContent = 'コピーした！チャットに貼ってな'; setTimeout(() => { b.textContent = 'ログをコピー'; }, 2500); };
+  try { await navigator.clipboard.writeText(text); done(); }
+  catch (e) { const ta = document.getElementById('logText'); ta.value = text; document.getElementById('logScreen').hidden = false; ta.focus(); ta.select(); }
+}));
+document.getElementById('logClose').addEventListener('click', () => { document.getElementById('logScreen').hidden = true; });
 
 function endMatch() {
   menuBtn.hidden = true;
@@ -832,6 +866,7 @@ function drawUI() {
   u.fillStyle = CSS.chalk; u.fillRect(pad + bw * 0.55 * 0.5, 57 * s, 2, 14 * s); txt('気', pad + bw * 0.55 + 8, 64 * s, 14 * s, CSS.chalk, 'left');
   for (let i = 0; i < WIN_POINTS; i++) { txt(i < score[0] ? '★' : '☆', SW / 2 - 40 * s - i * 26 * s, 46 * s, 22 * s, CSS.p1); txt(i < score[1] ? '★' : '☆', SW / 2 + 40 * s + i * 26 * s, 46 * s, 22 * s, CSS.p2); }
   txt('VS', SW / 2, 46 * s, 18 * s, CSS.chalk);
+  if (online && ping.n) txt('通信 ' + Math.round(ping.last) + 'ms', SW - pad, 80 * s, 12 * s, ping.last > 200 ? CSS.p2 : CSS.dim, 'right', 'normal');
   // 相手が画面外なら矢印で知らせる
   const sc = c.pos.clone().setY(c.pos.y + 1.2).project(camera);
   if (!c.ko && (sc.z > 1 || Math.abs(sc.x) > 1 || Math.abs(sc.y) > 1)) {

@@ -162,6 +162,13 @@ tools/log-report.mjs … 1セッション分を読んで要点を表示
 - バッファが 300 件か 2 秒たったら、まとめて `POST /api/log`（本文は JSONL）。
 - ページを閉じる・隠すときは `navigator.sendBeacon` で残りを送る。
 - サーバーにつながらないとき（`file://` で開いた等）は送らずにメモリに貯める（上限 20 万件、超えたら古いスナップショットから捨てる）。**F9** でその時点までを `chalk-duel-log-<sessionId>.jsonl` としてダウンロード。
+- **claude.ai の Artifact として開いたとき**（公開URL）は、Artifact の db に保存する。
+  - `playlog_sessions/<sid>`：版・環境・件数。`playlog_sessions/<sid>/chunks/<連番>`：events.jsonl と同じ行を約10秒ごと（1件 ≦ 約120KB）にまとめたもの。
+  - 既存の試合まとめも今まで通り `playlogs/<matchId>` に保存される。
+  - db に書けるのは持ち主と編集者（Contributor 以上）だけ。見るだけの人はプレイできるが、ログは保存されない（その場合もメモリに残り F9 で保存できる）。ログを読めるのも Contributor 以上だけ。
+  - 1つの Artifact の db は最大 25,000 件。容量いっぱいになったら保存を止めてメモリに切り替える（`log_store_error` を記録）。
+  - 手元で読むときは、db を書き出して `tools/import-artifact-logs.mjs` で events.jsonl に戻し、`npm run log:report <フォルダ>` で見る。
+- Artifact 用のページは `node tools/build-artifact.mjs` で `www/index.html` から作る（中身は同じ）。
 - サーバーは `127.0.0.1` だけで待ち受ける（同じPCからしか届かない）。1回の受け取りは 5MB まで。`sessionId` は英数字だけ通す（変なファイル名を作らせない）。
 - `logs/` は `.gitignore` に入れて、Git に混ざらないようにする。
 

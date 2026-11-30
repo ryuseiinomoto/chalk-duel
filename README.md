@@ -24,6 +24,9 @@ npm run log:report   # いちばん新しいセッションの要点を表示
 `index.html` を直接開いたときは F9 でログをダウンロードできる。
 何を取っているかは [docs/logging-design.md](docs/logging-design.md)。
 
+公開版（claude.ai の Artifact）: https://claude.ai/artifact/J4tcsnrX3i2dSaTvNivCeL
+ここで遊んだログは Artifact の db に保存される（持ち主・編集者のみ）。ページは `node tools/build-artifact.mjs` で作る。
+
 ## PCで遊ぶ
 `www/index.html` をブラウザで開くだけ。うまく動かないときは `npm start` でローカルサーバーを立てて開く。
 

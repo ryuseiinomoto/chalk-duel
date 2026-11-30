@@ -20,6 +20,7 @@
       kept.splice(i >= 0 ? i : 0, 1); dropped++;
     }
     if (mode === 'server') { queue.push(line); if (queue.length >= BATCH) flush(); }
+    else if (mode === 'artifact-db') dbPush(line);
   }
 
   async function flush() {
@@ -39,9 +40,40 @@
   }
   setInterval(flush, FLUSH_MS);
 
-  function download() {
-    const blob = new Blob([kept.join('\n') + '\n'], { type: 'application/x-ndjson' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `chalk-duel-log-${sid}.jsonl`;
+  // ---- claude.ai の Artifact として開いたとき：Artifact の db に保存する ----
+  // playlog_sessions/<sid>            … セッションの情報（版・環境・件数）
+  // playlog_sessions/<sid>/chunks/<n> … events.jsonl と同じ行を約10秒ごとにまとめた塊（1件 ≦ 約120KB）
+  const DB_FLUSH_MS = 10000, DB_CHUNK_BYTES = 120000;  // 1件 256KiB の上限に余裕を持たせる
+  let db = null, dbQ = [], dbBytes = 0, dbSeq = 0, dbChain = Promise.resolve(), dbMeta = null;
+  function dbPush(line) { dbQ.push(line); dbBytes += line.length; if (dbBytes >= DB_CHUNK_BYTES) dbFlush(); }
+  function dbFlush() {
+    if (mode !== 'artifact-db' || !dbQ.length) return dbChain;
+    const lines = dbQ, n = lines.length, seq = dbSeq++; dbQ = []; dbBytes = 0;
+    const first = JSON.parse(lines[0]).t, last = JSON.parse(lines[n - 1]).t;
+    dbChain = dbChain.then(async () => {
+      const write = () => db.doc(`playlog_sessions/${sid}/chunks/${String(seq).padStart(5, '0')}`).set({ sid, seq, n, t0: first, t1: last, jsonl: lines.join('\n') + '\n' });
+      try { await write(); } catch (e) {
+        if (e && e.code === 'unavailable') { await new Promise(r => setTimeout(r, 500 + Math.random() * 1000)); await write(); } else throw e;
+      }
+      sent += n;
+      dbMeta.chunks = dbSeq; dbMeta.lines = sent; dbMeta.updatedAt = new Date().toISOString();
+      await db.doc(`playlog_sessions/${sid}`).set(dbMeta);
+    }).catch(e => {
+      // 容量いっぱい等：これ以上は送らず、メモリに残す（F9 で保存できる）
+      console.warn('[playlog] db への保存を止めました:', e && (e.code || e.message));
+      mode = 'memory'; ev('log_store_error', { code: e && e.code, msg: String(e && e.message).slice(0, 200) });
+    });
+    return dbChain;
+  }
+  setInterval(dbFlush, DB_FLUSH_MS);
+
+  async function download() {
+    const text = kept.join('\n') + '\n', name = `chalk-duel-log-${sid}.txt`;
+    try {
+      const dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+      if (dl) { await dl.save({ filename: name, data: text }); return; }
+    } catch (e) { if (e && e.code === 'declined') return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name;
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
 
@@ -64,12 +96,12 @@
   // ---- 画面・環境まわりはここでまとめて取る ----
   addEventListener('error', e => ev('error', { msg: String(e.message).slice(0, 300), src: (e.filename || '').split('/').pop(), line: e.lineno, col: e.colno }));
   addEventListener('unhandledrejection', e => ev('error', { msg: 'unhandledrejection: ' + String(e.reason && (e.reason.message || e.reason)).slice(0, 300) }));
-  document.addEventListener('visibilitychange', () => { ev('visibility', { hidden: document.hidden }); if (document.hidden) { flushNow(); } });
+  document.addEventListener('visibilitychange', () => { ev('visibility', { hidden: document.hidden }); if (document.hidden) { flushNow(); dbFlush(); } });
   addEventListener('focus', () => ev('focus', { focus: true }));
   addEventListener('blur', () => ev('focus', { focus: false }));
   document.addEventListener('pointerlockchange', () => ev('pointer_lock', { locked: !!document.pointerLockElement }));
   let rzT = 0; addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => ev('resize', { w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1 }), 250); });
-  addEventListener('pagehide', () => { ev('session_end', { sec: round1((performance.now() - T0) / 1000), lines: kept.length, sent, dropped }); flushNow(); });
+  addEventListener('pagehide', () => { ev('session_end', { sec: round1((performance.now() - T0) / 1000), lines: kept.length, sent, dropped }); flushNow(); dbFlush(); });
   addEventListener('keydown', e => { if (e.code === 'F9' && !e.repeat) { e.preventDefault(); ev('log_download', { lines: kept.length }); download(); } });
 
   // ---- 生の入力 ----
@@ -99,12 +131,24 @@
     if (location.protocol.startsWith('http')) {
       try { const r = await fetch('/api/ping', { cache: 'no-store' }); if (r.ok && (await r.json()).playlog) mode = 'server'; } catch (_) {}
     }
+    if (mode === 'memory' && window.claude && window.claude.use) {  // claude.ai の Artifact の中
+      try {
+        const d = await window.claude.use('db');
+        if (d) {
+          const e0 = env();
+          dbMeta = { sid, version, startedAt: new Date().toISOString(), env: e0, chunks: 0, lines: 0 };
+          await d.doc(`playlog_sessions/${sid}`).set(dbMeta);  // 書けるか確かめる（見るだけの人は書けない）
+          db = d; mode = 'artifact-db';
+        }
+      } catch (e) { console.warn('[playlog] db に書けないのでメモリに残します（F9 で保存）:', e && (e.code || e.message)); }
+    }
     ev('session_start', { version, mode, env: env() });
     if (mode === 'server') { queue = kept.slice(); flush(); }  // つながる前に貯めた分も送る
+    if (mode === 'artifact-db') { dbQ = kept.slice(); dbBytes = dbQ.reduce((a, l) => a + l.length, 0); dbFlush(); }
   }
 
   window.PlayLog = {
-    sid, ev, flush, download, start, tick, takeInput,
+    sid, ev, flush, dbFlush, download, start, tick, takeInput,
     setContext(fn) { ctx = fn; },
     get mode() { return mode; }, get stats() { return { lines: kept.length, sent, queued: queue.length, dropped }; },
   };

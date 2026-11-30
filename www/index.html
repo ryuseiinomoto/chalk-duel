@@ -44,7 +44,7 @@
       <b>移動</b> WASD　<b>カメラ</b> マウス　<b>攻撃</b> 左クリック（連打でコンボ／空中ならチョーク弾）<br>
       <b>ジャンプ</b> Space（空中でもう一回＝大ジャンプ、気を使う）　<b>ダッシュ</b> Shift　<b>ため</b> E長押し<br>
       <b>Qを押しながらマウスで描く</b>（右ドラッグでもOK）：まっすぐ＝チョーク砲　まる＝シールド　ジグザグ＝いなずま（気を半分使う）<br>
-      <b>途中でやめる</b>：画面上の「≡ メニュー」か Pキー<br>
+      <b>途中でやめる</b>：Escキー（か Pキー、画面上の「≡ メニュー」）<br>
       スマホ：左でスティック、右でカメラ、タップで攻撃、「描く」を押してから線を描く
     </div>
     <div class="btns">
@@ -58,7 +58,7 @@
     <div class="how" id="netStatus"></div>
     <div class="btns"><button class="logBtn">ログをコピー</button></div>
   </div>
-  <button id="menuBtn" hidden aria-label="メニュー">≡ メニュー</button>
+  <button id="menuBtn" hidden aria-label="メニュー">≡ メニュー（Esc）</button>
   <div class="overlay" id="menuScreen" hidden>
     <div class="sub">メニュー</div>
     <div class="how" id="menuNote">ゲームは止まってるで</div>
@@ -292,7 +292,7 @@ let ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 };
 const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0,
   chargeSec: 0, blocked: 0, casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0 });
 function telemetryStart() {
-  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.9-3d',
+  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.10-3d',
     difficulty: online ? 'オンライン対戦' : ['やさしい', 'ふつう', 'つよい'][difficulty],
     device: { touch: touchUI, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, ua: navigator.userAgent.slice(0, 140) },
     input: { pointerLock: 0, dragCam: 0, keysMove: 0 }, rounds: [], strokes: { tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 },
@@ -461,7 +461,7 @@ function recognize(raw) {
     let da = Math.abs(a2 - a1); if (da > Math.PI) da = Math.PI * 2 - da;
     if (da > 1.4 && i - lastC > 2) { corners++; lastC = i; }
   }
-  if (corners >= 2) return { type: 'zigzag' };
+  if (corners >= 2 || (corners >= 1 && d / len < 0.6 && len > 250)) return { type: 'zigzag' };
   return { type: 'none', m: { len: Math.round(len), straight: +(d / len).toFixed(2), closeRatio: +(d / size).toFixed(2), corners, turnDeg: Math.round(turn * 180 / Math.PI) } };
 }
 function finishStroke(s) {
@@ -811,7 +811,8 @@ function openMenu() {
   document.getElementById('menuNote').textContent = online ? 'オンライン対戦中は止まらへんで（相手は動いてる）' : 'ゲームは止まってるで';
   menuScreen.hidden = false;
 }
-function closeMenu() { paused = false; menuScreen.hidden = true; last = performance.now(); try { glCanvas.focus(); } catch (e) {} }
+function closeMenu() { paused = false; menuScreen.hidden = true; last = performance.now(); try { glCanvas.focus(); } catch (e) {}
+  if (!touchUI) { try { const r = glCanvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {} } }
 function quitMatch() {
   if (T && !T.finished) { T.result = 'quit'; saveLog(false); }
   paused = false; menuScreen.hidden = true;
@@ -819,6 +820,11 @@ function quitMatch() {
   online = false; state = 'title'; menuBtn.hidden = true; document.getElementById('titleScreen').hidden = false;
 }
 menuBtn.addEventListener('click', openMenu);
+// Escでマウス操作を抜けたら、そのままメニューを開く
+let wasLocked = false;
+document.addEventListener('pointerlockchange', () => {
+  const l = isLocked(); if (wasLocked && !l && state === 'play' && !paused) openMenu(); wasLocked = l;
+});
 document.getElementById('resumeBtn').addEventListener('click', closeMenu);
 document.getElementById('quitBtn').addEventListener('click', quitMatch);
 addEventListener('keydown', e => { if (e.repeat || state !== 'play') return; if (e.code === 'KeyP' || e.code === 'KeyM') { paused ? closeMenu() : openMenu(); } });
@@ -895,7 +901,7 @@ function drawUI() {
   // 照準の点
   if (!touchUI) { u.fillStyle = 'rgba(244,241,230,0.6)'; u.beginPath(); u.arc(SW / 2, SH / 2, 2.5, 0, 7); u.fill(); }
   if (touchUI) drawTouch(s);
-  else if (!isLocked()) txt('クリックでマウス操作（Escで解除）　Q押しながら描く', SW / 2, SH - 22, 14 * s, CSS.dim);
+  else if (!isLocked()) txt('クリックでマウス操作（Escでメニュー）　Q押しながら描く', SW / 2, SH - 22, 14 * s, CSS.dim);
   if (roundTimer > 0) { u.fillStyle = 'rgba(0,0,0,0.3)'; u.fillRect(0, SH / 2 - 50 * s, SW, 100 * s); txt(roundMsg, SW / 2, SH / 2, 56 * s, roundMsg === '一本とられた…' ? CSS.p2 : CSS.p1); }
 }
 // 技のコマンド表（常に表示。Hキーで小さくできる）
@@ -933,7 +939,7 @@ function drawCommands(p, s, pad) {
     const dim = name.startsWith('大ジャンプ') && !canBig;
     txt(cmd, x0 + fs * 0.4, y, fs, dim ? CSS.dim : CSS.chalk, 'left', 'normal'); txt(name, x0 + w - 16, y, fs, dim ? CSS.dim : CSS.chalk, 'right'); y += lh;
   }
-  if (!touchUI) txt('H：この表をかくす　P：メニュー', x0 + w - 16, y0 + h + fs, fs * 0.85, CSS.dim, 'right', 'normal');
+  if (!touchUI) txt('H：この表をかくす　Esc：メニュー・やめる', x0 + w - 16, y0 + h + fs, fs * 0.85, CSS.dim, 'right', 'normal');
 }
 function drawTouch(s) {
   const B = touchButtons(); u.globalAlpha = 0.6; u.lineWidth = 3;

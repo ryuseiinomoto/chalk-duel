@@ -1,0 +1,6 @@
+{
+  "appId": "com.example.chalkduel",
+  "appName": "チョーク決闘",
+  "webDir": "www",
+  "ios": { "contentInset": "never" }
+}

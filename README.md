@@ -22,6 +22,7 @@
 - `www/index.html`：ゲーム本体（3D版、three.js 使用）
 - `www/vendor/three.min.js`：three.js 0.149.0
 - `www/vendor/peerjs.min.js`：PeerJS 1.5.4（ネット対戦用）
+- `www/look-test.html`：見た目の試作（ゲーム本体とは別ページ。新しいキャラとエフェクトを試して、コマ数を測る。three.js 0.187.0 = `www/vendor/three.module.min.js`）
 - `www/legacy-2d.html`：最初に作った2D版（参考用）
 
 ## PCで遊ぶ

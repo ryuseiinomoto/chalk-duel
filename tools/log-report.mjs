@@ -34,6 +34,20 @@ if (of('left_midway').length) console.log(`  途中でやめた: ${of('left_midw
 console.log('\n■ あなたの攻撃');
 const atk = of('attack').filter(e => e.who === 'player');
 console.log(`  近接 ${atk.length}回 届いた ${pct(atk.filter(e => e.inReach).length, atk.length)} 当たった ${pct(atk.filter(e => e.hit).length, atk.length)}`);
+// v0.14c：近い間合いのじゃんけん（オフラインの斬るは attack ではなく act で記録される）
+const acts = of('act'), rps = of('rps');
+if (acts.length || rps.length) {
+  console.log('\n■ 近い間合いのじゃんけん');
+  for (const side of ['player', 'cpu']) {
+    const a = acts.filter(e => e.who === side), starts = count(a.filter(e => e.ph === 'start'), 'k');
+    const sl = a.filter(e => e.k === 'slash'), er = a.filter(e => e.k === 'erase' && e.ph !== 'start' && e.ph !== 'cancel');
+    console.log(`  ${side === 'player' ? 'あなた' : 'CPU'}: 出した手 ${JSON.stringify(starts)} 斬るが当たった ${pct(sl.filter(e => e.ph === 'hit').length, sl.filter(e => e.ph === 'start').length)} 消すの結果 ${JSON.stringify(count(er, 'res'))} 取り消し ${a.filter(e => e.ph === 'cancel').length}回 受けが割れた ${a.filter(e => e.ph === 'break').length}回`);
+  }
+  const won = rps.filter(e => e.win === 'player'), lost = rps.filter(e => e.lose === 'player');
+  console.log(`  読み勝ち ${won.length}回 ${JSON.stringify(count(won, 'rule'))}／読み負け ${lost.length}回 ${JSON.stringify(count(lost, 'rule'))}／カキン ${rps.filter(e => e.rule === 'clash').length}回`);
+  const fin = acts.filter(e => e.k === 'finisher' && e.ph === 'start'), ch = acts.filter(e => e.k === 'chase' && e.ph === 'start');
+  console.log(`  読み勝ちの後：追い斬り ${ch.length}回 決め ${fin.length}回（あなた ${fin.filter(e => e.who === 'player').length}回）`);
+}
 const dmg = of('damage');
 for (const side of ['player', 'cpu', 'opponent']) {
   const d = dmg.filter(e => e.from === side), byKind = {};

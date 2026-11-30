@@ -63,7 +63,7 @@
     <div class="sub">メニュー</div>
     <div class="how" id="menuNote">ゲームは止まってるで</div>
     <div class="btns"><button id="resumeBtn">つづける</button><button id="quitBtn">やめてタイトルへ</button></div>
-    <div class="btns"><button class="logBtn">ログをコピー</button></div>
+    <div class="btns"><button id="camModeBtn"></button><button class="logBtn">ログをコピー</button></div>
   </div>
   <div class="overlay" id="logScreen" hidden style="z-index:5">
     <div class="how">自動でコピーできへんかった。下を全部選んでコピーしてな</div>
@@ -448,7 +448,7 @@ glCanvas.addEventListener('pointermove', e => {
   }
   if (isLocked()) {
     if (stroke) { virt.x = clamp(virt.x + e.movementX, 0, SW); virt.y = clamp(virt.y + e.movementY, 0, SH); addStrokePt({ x: virt.x, y: virt.y }); }
-    else { rotateCam(e.movementX * 0.0028, e.movementY * 0.0022); if (T) T.input.pointerLock++; }
+    else if (camMode === 'mouse') { rotateCam(e.movementX * 0.0028, e.movementY * 0.0022); if (T) T.input.pointerLock++; }  // 「二本指だけ」のときはカーソル移動では回さない
     return;
   }
   lastMouse = p;
@@ -887,6 +887,14 @@ document.getElementById('hostBtn').addEventListener('click', () => { audio(); op
 document.getElementById('joinBtn').addEventListener('click', () => { audio(); const c = document.getElementById('roomInput').value.replace(/\D/g, ''); if (c.length !== 4) { setStatus('4けたの部屋コードを入れてな'); return; } openRoom(c, false); });
 document.getElementById('roomInput').addEventListener('keydown', e => e.stopPropagation());
 
+// ---- 視界の回し方（メニューで切りかえ、次に開いたときも覚えている） ----
+// mouse：カーソルを動かすと回る（マウス・トラックパッド一本指）＋二本指　／　two：トラックパッドの二本指だけで回る
+let camMode = 'mouse';
+try { if (localStorage.getItem('chalkduel-cam') === 'two') camMode = 'two'; } catch (e) {}
+const camModeBtn = document.getElementById('camModeBtn');
+const showCamMode = () => { camModeBtn.textContent = camMode === 'two' ? '視界：二本指だけで回す' : '視界：マウス（一本指）でも回す'; };
+showCamMode();
+camModeBtn.addEventListener('click', () => { camMode = camMode === 'two' ? 'mouse' : 'two'; try { localStorage.setItem('chalkduel-cam', camMode); } catch (e) {} showCamMode(); L('setting', { cam: camMode }); });
 // ---- メニュー（途中でやめる） ----
 let paused = false;
 const menuBtn = document.getElementById('menuBtn'), menuScreen = document.getElementById('menuScreen');

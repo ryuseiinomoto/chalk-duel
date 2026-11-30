@@ -45,7 +45,7 @@
       <b>ジャンプ</b> Space（空中でもう一回＝大ジャンプ、気を使う）　<b>ダッシュ</b> Shift　<b>ため</b> E長押し<br>
       <b>Qを押しながらマウスで描く</b>（右ドラッグでもOK）：まっすぐ＝チョーク砲　まる＝シールド　ジグザグ＝いなずま（気を半分使う）<br>
       <b>途中でやめる</b>：Escキー（か Pキー、画面上の「≡ メニュー」）<br>
-      スマホ：左でスティック、右でカメラ、タップで攻撃、「描く」を押してから線を描く
+      スマホ：左でスティック、右でカメラ（<b>二本指</b>でも回る・ピンチで寄る）、タップで攻撃、「描く」を押してから線を描く
     </div>
     <div class="btns">
       <button data-d="0">やさしい</button><button data-d="1">ふつう</button><button data-d="2">つよい</button>
@@ -282,7 +282,7 @@ let online = false, net = null, netTick = 0, lastHeard = 0;
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
-const GAME_VERSION = '0.12-3d';
+const GAME_VERSION = '0.13-3d';
 let matchT0 = 0;
 const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
 // 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
@@ -301,7 +301,7 @@ function telemetryStart() {
     sessionId: PL ? PL.sid : null, difficulty: online ? 'オンライン対戦' : ['やさしい', 'ふつう', 'つよい'][difficulty],
     device: { touch: touchUI, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, ua: navigator.userAgent.slice(0, 140),
       cores: navigator.hardwareConcurrency || null, mem: navigator.deviceMemory || null, gpu: GPU_NAME },
-    input: { pointerLock: 0, dragCam: 0, keysMove: 0, wheelCam: 0, pinchZoom: 0 }, rounds: [], strokes: newStrokes(),
+    input: { pointerLock: 0, dragCam: 0, keysMove: 0, wheelCam: 0, pinchZoom: 0, twoFingerCam: 0, twoFingerPinch: 0 }, rounds: [], strokes: newStrokes(),
     failedStrokes: [], errors: [], finished: false, result: null, durationSec: 0 };
   matchT0 = performance.now();
   if (online) { ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 }; T.net = { role: net.host ? 'host' : 'guest', pingAvgMs: null, pingMaxMs: null, pingSamples: 0, stateMsgs: 0, maxGapMs: 0, gapsOver300ms: 0, hitsSent: 0, hitsReported: 0 }; }
@@ -365,6 +365,34 @@ const keys = {};
 let pendingAttack = false, pendingDash = false, pendingJump = false;
 let stroke = null, drawMode = false, touchUI = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
 let joy = null, camTouch = null, chargeHold = null, mouseL = null;
+// スマホの二本指：視界を回す（二本の真ん中の動き）・ピンチで寄る/引く（二本の間の距離）
+let cam2 = null; const touchIds = new Set();
+const TWO_FINGER_SAME_TIME_MS = 120;  // スティックの指とほぼ同時に置いた2本目も二本指として扱う
+function cam2Mid(g) { return { x: (g.a.x + g.b.x) / 2, y: (g.a.y + g.b.y) / 2, d: Math.max(1, Math.hypot(g.a.x - g.b.x, g.a.y - g.b.y)) }; }
+function startCam2(a, b, from) {
+  cam2 = { a: { id: a.id, x: a.x, y: a.y }, b: { id: b.id, x: b.x, y: b.y }, t0: performance.now(), from, moveX: 0, moveY: 0, zoom0: camDist };
+  const m = cam2Mid(cam2); cam2.mx = m.x; cam2.my = m.y; cam2.d = m.d;
+  if (T) T.input.twoFingerCam = (T.input.twoFingerCam || 0) + 1;
+  L('touch_gesture', { a: 'start', from, gap: Math.round(m.d) });
+}
+function moveCam2(id, p) {
+  const f = cam2.a.id === id ? cam2.a : cam2.b.id === id ? cam2.b : null; if (!f) return false;
+  f.x = p.x; f.y = p.y;
+  const m = cam2Mid(cam2), dx = m.x - cam2.mx, dy = m.y - cam2.my;
+  rotateCam(dx * 0.006, dy * 0.004); cam2.moveX += dx; cam2.moveY += dy;
+  const before = camDist; camDist = clamp(camDist * cam2.d / m.d, 4.5, 12);  // 指を広げると寄る、すぼめると引く
+  if (Math.abs(camDist - before) > 0.001 && !cam2.pinched) { cam2.pinched = true; if (T) T.input.twoFingerPinch = (T.input.twoFingerPinch || 0) + 1; }
+  cam2.mx = m.x; cam2.my = m.y; cam2.d = m.d; return true;
+}
+function endCam2(id) {
+  const rest = cam2.a.id === id ? cam2.b : cam2.a;
+  L('touch_gesture', { a: 'end', from: cam2.from, ms: Math.round(performance.now() - cam2.t0), moveX: Math.round(cam2.moveX), moveY: Math.round(cam2.moveY), zoom: r2(camDist / cam2.zoom0), camDist: r2(camDist) });
+  cam2 = null;
+  // 残った1本はそのまま視界を回す指として続ける（離しても攻撃にはしない）
+  if (touchIds.has(rest.id)) camTouch = { id: rest.id, x: rest.x, y: rest.y, sx: rest.x, sy: rest.y, t: 0, moved: true };
+}
+// iPhone の Safari は user-scalable=no を無視してページを拡大することがあるので止める
+for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => { if (state === 'play') e.preventDefault(); }, { passive: false });
 let virt = { x: 0, y: 0 }, lastMouse = null;
 const capture = e => { try { glCanvas.setPointerCapture(e.pointerId); } catch (_) {} };
 const isLocked = () => document.pointerLockElement === glCanvas;
@@ -397,7 +425,7 @@ glCanvas.addEventListener('pointerdown', e => {
   e.preventDefault(); audio(); try { window.focus(); glCanvas.focus({ preventScroll: true }); } catch (_) {}
   const p = local(e);
   if (e.pointerType === 'touch') {
-    touchUI = true; capture(e);
+    touchUI = true; capture(e); touchIds.add(e.pointerId);
     const B = touchButtons();
     if (hitBtn(p, B.jump)) { pendingJump = true; return; }
     if (hitBtn(p, B.attack)) { pendingAttack = true; return; }
@@ -405,8 +433,14 @@ glCanvas.addEventListener('pointerdown', e => {
     if (hitBtn(p, B.charge)) { chargeHold = e.pointerId; return; }
     if (hitBtn(p, B.draw)) { drawMode = !drawMode; return; }
     if (drawMode && !stroke) { stroke = { id: e.pointerId, t0: performance.now(), pts: [p] }; return; }
-    if (p.x < SW * 0.4 && !joy) { joy = { id: e.pointerId, ox: p.x, oy: p.y, x: p.x, y: p.y }; return; }
-    if (!camTouch) camTouch = { id: e.pointerId, x: p.x, y: p.y, sx: p.x, sy: p.y, t: performance.now(), moved: false };
+    if (cam2) return;  // 3本目以降は使わない
+    const now = performance.now(), nf = { id: e.pointerId, x: p.x, y: p.y };
+    // 視界の指がもう1本あれば二本指操作に切り替える
+    if (camTouch) { startCam2(camTouch, nf, 'camera'); camTouch = null; return; }
+    // スティックの指とほぼ同時に置いた（＝二本指で触った）ときも二本指操作にする
+    if (joy && now - joy.t < TWO_FINGER_SAME_TIME_MS && Math.hypot(joy.x - joy.ox, joy.y - joy.oy) < 15) { startCam2(joy, nf, 'together'); joy = null; return; }
+    if (p.x < SW * 0.4 && !joy) { joy = { id: e.pointerId, ox: p.x, oy: p.y, x: p.x, y: p.y, t: now }; return; }
+    camTouch = { id: e.pointerId, x: p.x, y: p.y, sx: p.x, sy: p.y, t: now, moved: false };
     return;
   }
   // マウス
@@ -423,6 +457,7 @@ glCanvas.addEventListener('pointermove', e => {
   if (e.pointerType === 'touch') {
     if (joy && e.pointerId === joy.id) { joy.x = p.x; joy.y = p.y; }
     if (stroke && e.pointerId === stroke.id) addStrokePt(p);
+    if (cam2 && moveCam2(e.pointerId, p)) return;
     if (camTouch && e.pointerId === camTouch.id) {
       const dx = p.x - camTouch.x, dy = p.y - camTouch.y; camTouch.x = p.x; camTouch.y = p.y;
       if (Math.hypot(p.x - camTouch.sx, p.y - camTouch.sy) > 10) camTouch.moved = true;
@@ -444,6 +479,8 @@ glCanvas.addEventListener('pointermove', e => {
 });
 function endPointer(e) {
   if (e.pointerType === 'touch') {
+    touchIds.delete(e.pointerId);
+    if (cam2 && (cam2.a.id === e.pointerId || cam2.b.id === e.pointerId)) { endCam2(e.pointerId); return; }
     if (joy && e.pointerId === joy.id) joy = null;
     if (chargeHold === e.pointerId) chargeHold = null;
     if (stroke && e.pointerId === stroke.id) { finishStroke(stroke); stroke = null; drawMode = false; }
@@ -869,7 +906,7 @@ let paused = false;
 const menuBtn = document.getElementById('menuBtn'), menuScreen = document.getElementById('menuScreen');
 function openMenu() {
   if (state !== 'play') return; paused = true; L('menu', { a: 'open', online }); try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {}
-  for (const k in keys) keys[k] = false; stroke = null; joy = null; chargeHold = null;
+  for (const k in keys) keys[k] = false; stroke = null; joy = null; chargeHold = null; camTouch = null; cam2 = null;
   document.getElementById('menuNote').textContent = online ? 'オンライン対戦中は止まらへんで（相手は動いてる）' : 'ゲームは止まってるで';
   menuScreen.hidden = false;
 }
@@ -996,7 +1033,7 @@ function drawCommands(p, s, pad) {
     ? [['line', '「描く」→ まっすぐ', 'チョーク砲'], ['circle', '「描く」→ まる', 'シールド'], ['zigzag', '「描く」→ ジグザグ', 'いなずま']]
     : [['line', 'Q押しながら まっすぐ', 'チョーク砲'], ['circle', 'Q押しながら まる', 'シールド'], ['zigzag', 'Q押しながら ジグザグ', 'いなずま']];
   const basics = touchUI
-    ? [['空中で攻撃', 'チョーク弾'], ['空中でジャンプ', '大ジャンプ（気20）'], ['ため 長押し', '気をためる']]
+    ? [['二本指', '視界を回す・ピンチで寄る'], ['空中で攻撃', 'チョーク弾'], ['空中でジャンプ', '大ジャンプ（気20）'], ['ため 長押し', '気をためる']]
     : [['二本指スワイプ', '視界を回す'], ['左クリック連打', '3連コンボ'], ['空中で左クリック', 'チョーク弾'], ['Space ×2', '大ジャンプ（気20）'], ['Shift', 'ダッシュ（むてき）'], ['E 長押し', '気をためる']];
   const w = fs * 19, h = lh * (skills.length + basics.length + 2) + 10;
   u.fillStyle = 'rgba(10,22,16,0.55)'; u.fillRect(x0 - 6, y0, w, h);
@@ -1025,6 +1062,12 @@ function drawTouch(s) {
   if (joy) { const R0 = Math.min(SW, SH) * 0.12; u.strokeStyle = CSS.chalk; u.beginPath(); u.arc(joy.ox, joy.oy, R0, 0, 7); u.stroke();
     const jx = joy.x - joy.ox, jy = joy.y - joy.oy, m = Math.hypot(jx, jy), k = m > R0 ? R0 / m : 1; u.fillStyle = CSS.chalk; u.beginPath(); u.arc(joy.ox + jx * k, joy.oy + jy * k, R0 * 0.35, 0, 7); u.fill(); }
   else txt('ここで移動', SW * 0.18, SH * 0.78, 16 * s, CSS.dim);
+  if (cam2) {  // 二本指で操作中：2本の指と真ん中を表示
+    u.strokeStyle = CSS.shield; u.fillStyle = CSS.shield; u.lineWidth = 2;
+    u.beginPath(); u.moveTo(cam2.a.x, cam2.a.y); u.lineTo(cam2.b.x, cam2.b.y); u.stroke();
+    for (const q of [cam2.a, cam2.b]) { u.beginPath(); u.arc(q.x, q.y, 26 * s, 0, 7); u.stroke(); }
+    u.beginPath(); u.arc(cam2.mx, cam2.my, 5, 0, 7); u.fill();
+  }
   u.globalAlpha = 1;
 }
 
@@ -1056,7 +1099,7 @@ function logFrame(raw) {
     const [p, c] = fighters, sc = c.pos.clone().setY(c.pos.y + 1.2).project(camera), inp = PL.takeInput();
     L('snap', { p: fSnap(p), c: fSnap(c), dist: r2(dist2(p.pos, c.pos)), cpuOnScreen: sc.z < 1 && Math.abs(sc.x) <= 1 && Math.abs(sc.y) <= 1,
       cam: { yaw: r2(camYaw), pitch: r2(camPitch), dist: r2(camDist) }, timeScale: r2(timeScale), hitStop: hitStop > 0, roundOver, paused, online, pingMs: online ? Math.round(ping.last) : null, roundTimer: r2(Math.max(0, roundTimer)),
-      input: { move: lastPInp ? [r2(lastPInp.mx), r2(lastPInp.mz)] : null, held: inp.held, mouse: inp.mouse, wheel: inp.wheel, locked: isLocked(), drawing: !!stroke, drawMode, cmdTable: showCmd },
+      input: { move: lastPInp ? [r2(lastPInp.mx), r2(lastPInp.mz)] : null, held: inp.held, mouse: inp.mouse, wheel: inp.wheel, locked: isLocked(), touches: touchIds.size, twoFinger: !!cam2, drawing: !!stroke, drawMode, cmdTable: showCmd },
       fx: { bullets: bullets.length, bolts: bolts.length, particles: particles.length },
       frame: { n: fr.n, avgMs: r1(fr.sum / fr.n), maxMs: r1(fr.max), slow: fr.slow } });
     fr = newFr();

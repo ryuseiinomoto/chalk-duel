@@ -227,6 +227,20 @@ function dust(p, color, n = 10, spd = 6, up = 4) {
 }
 let bullets = [], bolts = [], popups = [];
 const bulletGeo = new THREE.SphereGeometry(1, 14, 10);
+// いなずまの形と色は使い回す（撃つたびに作ると、初回に一瞬止まる）
+const boltRingGeo = new THREE.RingGeometry(2.4, 2.8, 40);
+const boltRingMat = new THREE.MeshBasicMaterial({ color: C.bolt, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
+const boltLineMat = new THREE.MeshBasicMaterial({ color: C.bolt });
+// 開いたときに、効果の絵の準備を先にすませる
+function warmUpEffects() {
+  const tmp = new THREE.Group();
+  tmp.add(new THREE.Mesh(boltRingGeo, boltRingMat), new THREE.Mesh(partGeo, boltLineMat));
+  for (const c of [C.bolt, C.chalk, C.p1, C.p2, C.shield]) tmp.add(new THREE.Mesh(partGeo, partMat(c)));
+  scene.add(tmp);
+  try { renderer.compile(scene, camera); } catch (e) {}
+  scene.remove(tmp);
+}
+warmUpEffects();
 function spawnBullet(f, target, speed, dmg, r, kind) {
   const from = f.pos.clone().add(new THREE.Vector3(0, 1.3, 0));
   const to = target.pos.clone().add(new THREE.Vector3(0, 1.0, 0));
@@ -246,7 +260,7 @@ function spawnBolt(f, target) {
   addBolt(f.id, target.pos.x, target.pos.z);
 }
 function addBolt(owner, x, z) {
-  const ring = new THREE.Mesh(new THREE.RingGeometry(2.4, 2.8, 40), new THREE.MeshBasicMaterial({ color: C.bolt, transparent: true, opacity: 0.6, side: THREE.DoubleSide }));
+  const ring = new THREE.Mesh(boltRingGeo, boltRingMat);
   ring.rotation.x = -Math.PI / 2; ring.position.set(x, 0.05, z); scene.add(ring);
   bolts.push({ x, z, t: 0.8, owner, ring, line: null, flash: 0 });
 }
@@ -761,14 +775,14 @@ function update(rawDt) {
     else if (!b.line) {
       sfx('zap'); shake = 0.4; b.flash = 0.3;
       const pts = []; for (let y = 16; y > 0; y -= 2) pts.push(new THREE.Vector3(b.x + rand(-0.8, 0.8), y, b.z + rand(-0.8, 0.8))); pts.push(new THREE.Vector3(b.x, 0, b.z));
-      b.line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), 40, 0.18, 5), new THREE.MeshBasicMaterial({ color: C.bolt }));
+      b.line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0), 40, 0.18, 5), boltLineMat);
       scene.add(b.line);
       const t = fighters[1 - b.owner], bd = Math.hypot(t.pos.x - b.x, t.pos.z - b.z); let bh = false; if (bd < 2.9) bh = damage(t, fighters[b.owner], 24, null, 'zigzag');
       L('bolt_strike', { from: who(fighters[b.owner]), dist: r2(bd), hit: bh });
       dust(new THREE.Vector3(b.x, 0.2, b.z), C.bolt, 22, 10, 6); splat(b.x, b.z, '#fff7a8', 2.8);
     } else b.flash -= rawDt;
   }
-  bolts = bolts.filter(b => { if (!b.line || b.flash > 0) return true; scene.remove(b.ring); scene.remove(b.line); return false; });
+  bolts = bolts.filter(b => { if (!b.line || b.flash > 0) return true; scene.remove(b.ring); scene.remove(b.line); b.line.geometry.dispose(); return false; });
 }
 // ================= ネット対戦 =================
 function netSend(o) { if (net) { try { net.send(o); } catch (e) {} } }

@@ -42,8 +42,9 @@
     <div class="how">
       黒板の上で1対1。先に<b>3本</b>とった方の勝ち！<br>
       <b>移動</b> WASD　<b>カメラ</b> マウス／トラックパッド二本指（ピンチで寄る・引く）　<b>攻撃</b> 左クリック（連打でコンボ／空中ならチョーク弾）<br>
-      <b>ジャンプ</b> Space（空中でもう一回＝大ジャンプ、気を使う）　<b>ダッシュ</b> Shift　<b>ため</b> E長押し<br>
-      <b>Qを押しながらマウスで描く</b>（右ドラッグでもOK）：まっすぐ＝チョーク砲　まる＝シールド　ジグザグ＝いなずま（気を半分使う）<br>
+      <b>ジャンプ</b> Space（空中でもう一回＝大ジャンプ）　<b>ステップ</b> Shift（一瞬むてき）<br>
+      <b>チョーク</b>：10マスまで、3.3秒で1マスたまる。ステップ・大ジャンプ 1／チョーク砲・シールド 2／いなずま 3　1ラウンド60秒・2本先取<br>
+      <b>Qを押しながらマウスで描く</b>（右ドラッグでもOK）：まっすぐ＝チョーク砲　まる＝シールド　ジグザグ＝いなずま<br>
       <b>途中でやめる</b>：Escキー（か Pキー、画面上の「≡ メニュー」）<br>
       スマホ：左でスティック、右でカメラ（<b>二本指</b>でも回る・ピンチで寄る）、タップで攻撃、「描く」を押してから線を描く
     </div>
@@ -85,7 +86,21 @@
 'use strict';
 // ================= 設定 =================
 const R = 15;                         // アリーナ半径
-const WIN_POINTS = 3, MAX_HP = 180, KI_MAX = 100, SKILL_COST = 50, BIG_JUMP_COST = 20;
+// ===== 調整する数字はここに集める（docs/game-design-v14.md 10-1）。v0.14 ブランチ1：チョークのコスト =====
+const BAL = {
+  hp: 180, winPoints: 2, roundSec: 60, lastSpurtSec: 20, overtimeSec: 15,
+  ki: { max: 10, start: 4, startLoser: 5, regen: 0.3, spurtMul: 1.5 },  // チョーク：10マス、3.3秒で1マス
+  cost: { step: 1, bigJump: 1, line: 2, circle: 2, zigzag: 3 },
+  step: { sec: 0.125, cdSec: 1.0 },  // ステップ（今のダッシュ）：0.125秒で約3m、その間は当たらない
+  cpuKeep: 2,                         // CPU は技のために2マス残してからステップで詰める
+};
+const WIN_POINTS = BAL.winPoints, MAX_HP = BAL.hp, KI_MAX = BAL.ki.max, BIG_JUMP_COST = BAL.cost.bigJump;
+const skillCost = type => BAL.cost[type];
+const MIN_SKILL_COST = Math.min(BAL.cost.line, BAL.cost.circle, BAL.cost.zigzag);
+// 相手のチョークは数ではなく「何が出せるか」の4段階で見せる（境目は値段 1・2・3 に合わせる）
+const chalkLevel = ki => ki >= KI_MAX ? 4 : ki >= 3 ? 3 : ki >= 2 ? 2 : ki >= 1 ? 1 : 0;
+const LEVEL_COLOR = ['#7d877f', '#f4f1e6', '#ffe36b', '#ff6b5b', '#ff6b5b'];
+const LEVEL_NAME = ['灰', '白', '黄', '赤', 'あふれ'];
 const GRAV = 32, JUMP_V = 11.5, BIG_JUMP_V = 16, MOVE = 7.5, DASH = 24;
 const C = { chalk: 0xf4f1e6, p1: 0xffe36b, p2: 0xff8fb8, board: 0x1f3a2e, shield: 0xbfe9ff, bolt: 0xfff7a8, wood: 0x6b4526 };
 const CSS = { chalk: '#f4f1e6', p1: '#ffe36b', p2: '#ff8fb8', dim: 'rgba(244,241,230,0.4)', shield: '#bfe9ff' };
@@ -202,14 +217,14 @@ function makeFighter(id) {
   const color = id ? C.p2 : C.p1;
   return { id, color, css: id ? CSS.p2 : CSS.p1, m: makeFighterMesh(color),
     pos: new THREE.Vector3(id ? 8 : -8, 0, 0), vel: new THREE.Vector3(), yaw: id ? -Math.PI / 2 : Math.PI / 2,
-    hp: MAX_HP, ki: 50, onGround: true, usedBig: false, bigJump: false,
+    hp: MAX_HP, ki: BAL.ki.start, onGround: true, usedBig: false, bigJump: false,
     atkCd: 0, combo: 0, comboT: 0, swing: 0, dashT: 0, dashCd: 0, stun: 0, inv: 1.2, shield: 0, flash: 0, airCd: 0,
     charging: false, ko: false, walk: 0, ai: { t: 0, mx: 0, mz: 0, chargeT: 0, strafe: 1 } };
 }
 function placeFighter(f, x) {
   f.netInit = false;
   f.pos.set(x, 0, 0); f.vel.set(0, 0, 0); f.yaw = x < 0 ? Math.PI / 2 : -Math.PI / 2;
-  Object.assign(f, { hp: MAX_HP, ki: 50, onGround: true, usedBig: false, bigJump: false, atkCd: 0, combo: 0, comboT: 0, swing: 0,
+  Object.assign(f, { hp: MAX_HP, ki: BAL.ki.start, onGround: true, usedBig: false, bigJump: false, atkCd: 0, combo: 0, comboT: 0, swing: 0,
     dashT: 0, dashCd: 0, stun: 0, inv: 1.2, shield: 0, flash: 0, airCd: 0, charging: false, ko: false });
 }
 
@@ -277,12 +292,13 @@ let state = 'title', difficulty = 1, fighters = [], score = [0, 0];
 let roundOver = false, roundTimer = 0, roundMsg = '', shake = 0, timeScale = 1, hitStop = 0;
 let camYaw = Math.PI / 2, camPitch = 0.32, camDist = 7.5;
 let online = false, net = null, netTick = 0, lastHeard = 0;
+let roundClock = BAL.roundSec, overtime = false, lastRoundLoser = null, redoRound = false;  // v0.14：1ラウンド60秒・延長
 
 // ---- プレイ記録（改善用データ） ----
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
-const GAME_VERSION = '0.13-3d';
+const GAME_VERSION = '0.14a-3d';  // v0.14 ブランチ1（チョークのコスト）
 let matchT0 = 0;
 const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
 // 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
@@ -307,7 +323,7 @@ function telemetryStart() {
   if (online) { ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 }; T.net = { role: net.host ? 'host' : 'guest', pingAvgMs: null, pingMaxMs: null, pingSamples: 0, stateMsgs: 0, maxGapMs: 0, gapsOver300ms: 0, hitsSent: 0, hitsReported: 0 }; }
   sessionLog.matches.push(T); if (sessionLog.matches.length > 30) sessionLog.matches.shift();
 }
-function roundStatsStart() { RS = { t0: performance.now(), p: newSide(), c: newSide(), koBy: null, fpsMin: 999, frames: 0, slowFrames: 0, strokes: newStrokes() }; }
+function roundStatsStart() { RS = { t0: performance.now(), p: newSide(), c: newSide(), koBy: null, fpsMin: 999, frames: 0, slowFrames: 0, strokes: newStrokes(), overflowSec: [0, 0] }; }
 function saveLog(final) {
   if (!T) return; T.updatedAt = new Date().toISOString(); T.score = score.slice(); if (final) T.finished = true;
   T.durationSec = +((performance.now() - matchT0) / 1000).toFixed(1);
@@ -324,7 +340,9 @@ function logRoundEnd(winner) {
     koBy: RS.koBy, hpLeft: fighters.map(f => Math.round(f.hp)), player: RS.p, cpu: RS.c,
     fpsMin: RS.fpsMin === 999 ? null : RS.fpsMin, slowFramePct: RS.frames ? +(RS.slowFrames / RS.frames * 100).toFixed(1) : 0, strokes: RS.strokes };
   T.rounds.push(rd);
-  L('round_end', { winner: rd.winner, sec: rd.sec, koBy: rd.koBy, hpLeft: rd.hpLeft, score: score.slice() });
+  rd.overflowSec = RS.overflowSec.map(v => +v.toFixed(1)); rd.overtime = overtime;
+  L('round_end', { winner: rd.winner, sec: rd.sec, koBy: rd.koBy, hpLeft: rd.hpLeft, score: score.slice(), overtime, overflowSec: rd.overflowSec });
+  for (const f of fighters) L('overflow', { who: who(f), sec: rd.overflowSec[f.id] });
   saveLog(false);
 }
 const S = f => f && RS ? (f.id === 0 ? RS.p : RS.c) : null;
@@ -342,7 +360,7 @@ addEventListener('error', e => { if (T && T.errors.length < 10) { T.errors.push(
 document.addEventListener('visibilitychange', () => { if (document.hidden && T && !T.finished && state === 'play') { T.result = 'left-midway'; L('left_midway', { round: roundNo, score: score.slice() }); saveLog(false); } });
 
 function startMatch(d, isOnline) {
-  online = !!isOnline && !!net; difficulty = d; score = [0, 0]; roundNo = 0; lastHeard = performance.now(); resetFloor(); telemetryStart();
+  online = !!isOnline && !!net; difficulty = d; score = [0, 0]; roundNo = 0; lastRoundLoser = null; redoRound = false; lastHeard = performance.now(); resetFloor(); telemetryStart();
   L('match_start', { difficulty: T.difficulty, matchId: T.matchId, online, role: online ? (net.host ? 'host' : 'guest') : null }); L('screen', { screen: 'play' });
   if (!fighters.length) fighters = [makeFighter(0), makeFighter(1)];
   startRound(); state = 'play';
@@ -355,7 +373,9 @@ function startRound() {
   placeFighter(fighters[0], side); placeFighter(fighters[1], -side); fighters[1].netT = null;
   for (const b of bullets) scene.remove(b.m); bullets = [];
   for (const b of bolts) { scene.remove(b.ring); if (b.line) scene.remove(b.line); } bolts = [];
-  roundOver = false; roundMsg = 'ラウンド ' + (score[0] + score[1] + 1); roundTimer = 1.3; camYaw = side < 0 ? Math.PI / 2 : -Math.PI / 2; stroke = null; drawMode = false;
+  roundOver = false; roundMsg = (redoRound ? 'やり直し！ ' : '') + 'ラウンド ' + (score[0] + score[1] + 1); roundTimer = 1.3; camYaw = side < 0 ? Math.PI / 2 : -Math.PI / 2; stroke = null; drawMode = false;
+  roundClock = BAL.roundSec; overtime = false; redoRound = false;
+  for (const f of fighters) f.ki = lastRoundLoser === f.id ? BAL.ki.startLoser : BAL.ki.start;  // 前のラウンドを落とした側は5マスから
   roundStatsStart(); roundNo++;
   L('round_start', { round: roundNo, score: score.slice() });
 }
@@ -415,7 +435,7 @@ glCanvas.addEventListener('contextmenu', e => e.preventDefault());
 function touchButtons() {
   const s = Math.min(SW, SH) / 400;
   const b = (label, dx, dy, r) => ({ label, x: SW - dx * s, y: SH - dy * s, r: r * s });
-  return { jump: b('ジャンプ', 70, 80, 44), attack: b('攻撃', 160, 60, 36), dash: b('ダッシュ', 80, 175, 34), charge: b('ため', 170, 150, 30), draw: b('描く', 250, 70, 32) };
+  return { jump: b('ジャンプ', 70, 80, 44), attack: b('攻撃', 160, 60, 36), dash: b('ステップ', 80, 175, 34), draw: b('描く', 250, 70, 32) };
 }
 const hitBtn = (p, b) => Math.hypot(p.x - b.x, p.y - b.y) < b.r * 1.15;
 const local = e => { const r = glCanvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -430,7 +450,6 @@ glCanvas.addEventListener('pointerdown', e => {
     if (hitBtn(p, B.jump)) { pendingJump = true; return; }
     if (hitBtn(p, B.attack)) { pendingAttack = true; return; }
     if (hitBtn(p, B.dash)) { pendingDash = true; return; }
-    if (hitBtn(p, B.charge)) { chargeHold = e.pointerId; return; }
     if (hitBtn(p, B.draw)) { drawMode = !drawMode; return; }
     if (drawMode && !stroke) { stroke = { id: e.pointerId, t0: performance.now(), pts: [p] }; return; }
     if (cam2) return;  // 3本目以降は使わない
@@ -542,7 +561,7 @@ function finishStroke(s) {
   if (T) T.strokes[g.type]++; if (RS) RS.strokes[g.type]++;
   const t0 = s.t0 || performance.now(), last = s.pts[s.pts.length - 1];
   const SL = outcome => L('stroke', { src: s.id === 'key' ? 'q-key' : s.id === 'mouse' ? 'right-drag' : 'touch', result: g.type, outcome, m: g.m || null,
-    n: s.pts.length, ms: Math.round((last.ms || t0) - t0), holdMs: Math.round(performance.now() - t0), ki: Math.round(me.ki), screen: [Math.round(SW), Math.round(SH)],
+    n: s.pts.length, ms: Math.round((last.ms || t0) - t0), holdMs: Math.round(performance.now() - t0), ki: r2(me.ki), screen: [Math.round(SW), Math.round(SH)],
     pts: s.pts.map(p => [Math.round(p.x), Math.round(p.y), Math.round((p.ms || t0) - t0)]) });
   if (g.type === 'tap') { SL('tap'); if (s.id === 'key') popup(me, 'Qを押したままマウスで描いてな', CSS.dim, 20); else pendingAttack = true; return; }
   if (g.type === 'none') {
@@ -550,15 +569,16 @@ function finishStroke(s) {
     if (T && T.failedStrokes.length < 20) { const st = Math.max(1, Math.ceil(s.pts.length / 24)); T.failedStrokes.push({ m: g.m, pts: s.pts.filter((_, i) => i % st === 0).map(p => [Math.round(p.x), Math.round(p.y)]) }); }
     popup(me, 'しっぱい…', CSS.dim); sfx('fizzle'); return;
   }
-  if (me.ki < SKILL_COST) { SL('no-ki'); if (T) T.strokes.noKi++; if (RS) RS.strokes.noKi++; popup(me, '気が足りへん！', CSS.dim); sfx('fizzle'); return; }
+  if (me.ki < skillCost(g.type)) { SL('no-ki'); if (T) T.strokes.noKi++; if (RS) RS.strokes.noKi++; popup(me, 'チョークが' + skillCost(g.type) + 'マスいる！', CSS.dim); sfx('fizzle'); return; }
   SL('cast'); cast(me, g.type);
 }
 
 // ================= わざ・ダメージ =================
 function cast(f, type) {
   const o = fighters[1 - f.id];
-  L('cast', { who: who(f), skill: type, kiBefore: Math.round(f.ki), dist: r2(dist2(f.pos, o.pos)) });
-  f.ki -= SKILL_COST; sfx('cast'); const st = S(f); if (st) st.casts[type]++;
+  L('cast', { who: who(f), skill: type, kiBefore: r2(f.ki), dist: r2(dist2(f.pos, o.pos)) });
+  const cost = skillCost(type); L('pips', { who: who(f), op: 'spend', what: type, n: cost, before: r2(f.ki) });
+  f.ki -= cost; sfx('cast'); const st = S(f); if (st) st.casts[type]++;
   if (online && f.id === 0) netSend({ t: 'cast', type });
   if (type === 'circle') { f.shield = 2.5; popup(f, 'シールド！', CSS.shield); }
   else if (type === 'line') { spawnBullet(f, o, 30, 28, 0.55, 'line'); popup(f, 'チョーク砲！', f.css); }
@@ -579,17 +599,17 @@ function damage(t, src, dmg, kb, kind) {
   t.hp -= dmg; t.stun = 0.22; t.flash = 0.15; t.charging = false;
   if (kb) { t.vel.x += kb.x; t.vel.z += kb.z; if (kb.y) { t.vel.y = kb.y; t.onGround = false; } }
   shake = Math.min(0.5, 0.15 + dmg * 0.012); hitStop = 0.05;
-  if (src) src.ki = Math.min(KI_MAX, src.ki + 10);
   sfx('hit'); dust(t.pos.clone().setY(1.2), t.color, 12, 8); splat(t.pos.x, t.pos.z, t.css, 1.2);
   popups.push({ p: t.pos.clone().add(new THREE.Vector3(rand(-0.3, 0.3), 2.5, 0)), text: '-' + dmg, color: CSS.chalk, life: 0.8, size: 24 });
   if (online) { netSend({ t: 'hit', dmg, kind }); if (T && T.net) T.net.hitsSent++; }
   if (t.hp <= 0) { t.hp = 0; knockOut(t); }
+  else if (overtime && !roundOver) { if (RS) RS.koBy = 'sudden-' + kind; knockOut(t); }  // 延長は先に当てた方の勝ち
   return true;
 }
 function knockOut(t) {
   L('ko', { who: who(t), by: RS ? RS.koBy : null, score: score.slice() });
   t.ko = true; roundOver = true; sfx('ko'); shake = 0.6; timeScale = 0.25;
-  const w = 1 - t.id; score[w]++; logRoundEnd(w);
+  const w = 1 - t.id; score[w]++; lastRoundLoser = t.id; logRoundEnd(w);
   if (online && t.id === 0) netSend({ t: 'ko', score: [score[1], score[0]] });
   dust(t.pos.clone().setY(1), t.color, 40, 12, 8); splat(t.pos.x, t.pos.z, t.css, 3);
   roundMsg = w === 0 ? '一本！' : '一本とられた…'; roundTimer = 2.4; setTimeout(() => sfx('point'), 300);
@@ -610,26 +630,25 @@ function cpuInput(f, o, dt) {
   const d = dist2(f.pos, o.pos), dx = (o.pos.x - f.pos.x) / (d || 1), dz = (o.pos.z - f.pos.z) / (d || 1);
   // ログ：行動が変わったとき・攻撃や技を出したときだけ記録
   const dec = (tag) => { const act = inp.attack || inp.dash || inp.jump || tag.startsWith('cast') || tag === 'threat-shield' || tag === 'charge';
-    if (tag !== s.lastTag || act) L('ai', { tag, dist: r2(d), ki: Math.round(f.ki), hp: Math.round(f.hp), act: { attack: inp.attack, dash: inp.dash, jump: inp.jump } });
+    if (tag !== s.lastTag || act) L('ai', { tag, dist: r2(d), ki: r2(f.ki), hp: Math.round(f.hp), act: { attack: inp.attack, dash: inp.dash, jump: inp.jump } });
     s.lastTag = tag; return inp; };
   const threat = bullets.find(b => b.owner !== f.id && b.m.position.distanceTo(f.pos) < 9 && ((f.pos.x - b.m.position.x) * b.v.x + (f.pos.z - b.m.position.z) * b.v.z) > 0);
   if (threat) {
-    if (f.ki >= SKILL_COST && Math.random() < P.guard) { cast(f, 'circle'); return dec('threat-shield'); }
+    if (f.ki >= skillCost('circle') && Math.random() < P.guard) { cast(f, 'circle'); return dec('threat-shield'); }
     if (Math.random() < P.guard) { if (Math.random() < 0.5) inp.jump = true; else { inp.dash = true; inp.mx = -threat.v.z; inp.mz = threat.v.x; const m = Math.hypot(inp.mx, inp.mz) || 1; inp.mx /= m; inp.mz /= m; } return dec(inp.jump ? 'threat-jump' : 'threat-dash'); }
   }
   if (bolts.some(b => b.owner !== f.id && Math.hypot(b.x - f.pos.x, b.z - f.pos.z) < 3) && Math.random() < P.guard) { inp.dash = true; inp.mx = -dx; inp.mz = -dz; return dec('bolt-dodge'); }
   let tag = '';
   if (!f.onGround && d > 3 && Math.random() < P.aggro) { inp.attack = true; tag = 'air-attack'; }
-  if (f.ki >= SKILL_COST && Math.random() < P.skill * 0.35) {
-    if (d > 7) { cast(f, 'line'); return dec('cast-line'); }
-    if (Math.random() < 0.5) { cast(f, 'zigzag'); return dec('cast-zigzag'); }
+  if (f.ki >= MIN_SKILL_COST && Math.random() < P.skill * 0.35) {
+    if (d > 7 && f.ki >= skillCost('line')) { cast(f, 'line'); return dec('cast-line'); }
+    if (f.ki >= skillCost('zigzag') && Math.random() < 0.5) { cast(f, 'zigzag'); return dec('cast-zigzag'); }
   }
-  if (d > 11 && f.ki < SKILL_COST && Math.random() < 0.35) { s.chargeT = rand(0.6, 1.2); return dec('charge'); }
   if (Math.random() < 0.25) s.strafe *= -1;
   if (Math.random() < P.jump * 0.3) inp.jump = true;
   if (d > 2.2) {
     s.mx = dx * P.speed - dz * 0.35 * s.strafe; s.mz = dz * P.speed + dx * 0.35 * s.strafe;
-    if (d > 8 && Math.random() < 0.15 * P.aggro) inp.dash = true;
+    if (d > 8 && f.ki >= BAL.cost.step + BAL.cpuKeep && Math.random() < 0.15 * P.aggro) inp.dash = true;
     tag = tag || (inp.dash ? 'approach-dash' : 'approach');
   } else {
     s.mx = -dz * 0.3 * s.strafe; s.mz = dx * 0.3 * s.strafe;
@@ -647,7 +666,7 @@ function playerInput() {
   const fx = Math.sin(camYaw), fz = Math.cos(camYaw), rx = -fz, rz = fx;
   let mx = fx * iy + rx * ix, mz = fz * iy + rz * ix; const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
   if (paused) { pendingAttack = pendingDash = pendingJump = false; return { mx: 0, mz: 0 }; }
-  const inp = { mx, mz, attack: pendingAttack, dash: pendingDash, jump: pendingJump, charge: !!(keys.KeyE || keys.KeyC || keys.KeyL || chargeHold !== null) };
+  const inp = { mx, mz, attack: pendingAttack, dash: pendingDash, jump: pendingJump, charge: false };  // v0.14：「ため」はなくした
   pendingAttack = pendingDash = pendingJump = false; return inp;
 }
 
@@ -656,25 +675,33 @@ function updateFighter(f, inp, dt) {
   const o = fighters[1 - f.id], st = S(f);
   for (const k of ['atkCd', 'comboT', 'swing', 'dashT', 'dashCd', 'stun', 'inv', 'shield', 'flash', 'airCd']) f[k] = Math.max(0, f[k] - dt);
   if (f.ko) { f.vel.multiplyScalar(0.9); f.pos.addScaledVector(f.vel, dt); f.pos.y = Math.max(0, f.pos.y); return; }
-  if (!roundOver) f.ki = Math.min(KI_MAX, f.ki + 5 * dt);
+  if (!roundOver) {
+    const before = f.ki, spurt = !online && (overtime || roundClock <= BAL.lastSpurtSec);
+    f.ki = Math.min(KI_MAX, f.ki + BAL.ki.regen * (spurt ? BAL.ki.spurtMul : 1) * dt);
+    if (f.ki >= KI_MAX && before < KI_MAX) L('pips', { who: who(f), op: 'cap', n: 0, before: r2(before) });
+    if (f.ki >= KI_MAX && RS) RS.overflowSec[f.id] += dt;  // 満タンで止まっていた時間（たまる速さを直す材料）
+  }
   const busy = f.stun > 0 || (roundTimer > 0 && !roundOver);
   const wasCharging = f.charging;
   f.charging = !busy && inp.charge && f.onGround && f.dashT <= 0;
-  if (f.charging && !wasCharging) { f._chg = { t: performance.now(), ki: f.ki }; L('charge', { who: who(f), phase: 'start', ki: Math.round(f.ki) }); }
-  else if (!f.charging && wasCharging && f._chg) { L('charge', { who: who(f), phase: 'end', sec: r2((performance.now() - f._chg.t) / 1000), kiGain: Math.round(f.ki - f._chg.ki), ki: Math.round(f.ki) }); f._chg = null; }
+  if (f.charging && !wasCharging) { f._chg = { t: performance.now(), ki: f.ki }; L('charge', { who: who(f), phase: 'start', ki: r2(f.ki) }); }
+  else if (!f.charging && wasCharging && f._chg) { L('charge', { who: who(f), phase: 'end', sec: r2((performance.now() - f._chg.t) / 1000), kiGain: r2(f.ki - f._chg.ki), ki: r2(f.ki) }); f._chg = null; }
   if (f.charging) { f.ki = Math.min(KI_MAX, f.ki + 55 * dt); if (st) st.chargeSec += dt; if (Math.random() < 0.4) dust(f.pos.clone().add(new THREE.Vector3(rand(-0.8, 0.8), 0.1, rand(-0.8, 0.8))), f.color, 1, 0.5, 5); }
   const toO = Math.atan2(o.pos.x - f.pos.x, o.pos.z - f.pos.z), dO = f.pos.distanceTo(o.pos);
   if (!busy && !f.charging) {
     if (inp.jump) {
-      if (f.onGround) { f.vel.y = JUMP_V; f.onGround = false; f.usedBig = false; sfx('jump'); if (st) st.jumps++; L('jump', { who: who(f), pos: vec(f.pos), ki: Math.round(f.ki) }); }
+      if (f.onGround) { f.vel.y = JUMP_V; f.onGround = false; f.usedBig = false; sfx('jump'); if (st) st.jumps++; L('jump', { who: who(f), pos: vec(f.pos), ki: r2(f.ki) }); }
       else if (!f.usedBig && f.ki >= BIG_JUMP_COST) {
-        f.vel.y = BIG_JUMP_V; f.usedBig = true; f.bigJump = true; f.ki -= BIG_JUMP_COST; sfx('cast'); if (st) st.bigJumps++; L('big_jump', { who: who(f), pos: vec(f.pos), ki: Math.round(f.ki) });
+        f.vel.y = BIG_JUMP_V; f.usedBig = true; f.bigJump = true; L('pips', { who: who(f), op: 'spend', what: 'bigJump', n: BIG_JUMP_COST, before: r2(f.ki) }); f.ki -= BIG_JUMP_COST; sfx('cast'); if (st) st.bigJumps++; L('big_jump', { who: who(f), pos: vec(f.pos), ki: r2(f.ki) });
         dust(f.pos.clone(), f.color, 18, 6, 2); popup(f, '大ジャンプ！', f.css, 22);
       }
     }
-    if (inp.dash && f.dashCd <= 0) {
-      let dx = inp.mx, dz = inp.mz; if (!dx && !dz) { dx = Math.sin(f.yaw); dz = Math.cos(f.yaw); }
-      const m = Math.hypot(dx, dz); f.vel.x = dx / m * DASH; f.vel.z = dz / m * DASH; f.dashT = 0.16; f.dashCd = 0.55; sfx('dash'); if (st) st.dashes++; if (f.id === 0 && st && st.dashes <= 2) popup(f, 'ダッシュ！（一瞬むてき）', f.css, 20);
+    if (inp.dash && f.dashCd <= 0 && f.ki < BAL.cost.step && f.id === 0) popup(f, 'ステップはチョーク1マス', CSS.dim, 18);
+    if (inp.dash && f.dashCd <= 0 && f.ki >= BAL.cost.step) {
+      // スティック／WASDを入れていないときは、相手から真後ろに下がる
+      let dx = inp.mx, dz = inp.mz; if (!dx && !dz) { dx = f.pos.x - o.pos.x; dz = f.pos.z - o.pos.z; if (!dx && !dz) { dx = -Math.sin(f.yaw); dz = -Math.cos(f.yaw); } }
+      L('pips', { who: who(f), op: 'spend', what: 'step', n: BAL.cost.step, before: r2(f.ki) }); f.ki -= BAL.cost.step;
+      const m = Math.hypot(dx, dz); f.vel.x = dx / m * DASH; f.vel.z = dz / m * DASH; f.dashT = BAL.step.sec; f.dashCd = BAL.step.cdSec; sfx('dash'); if (st) st.dashes++; if (f.id === 0 && st && st.dashes <= 2) popup(f, 'ステップ！（一瞬むてき）', f.css, 20);
       L('dash', { who: who(f), dir: [r2(dx / m), r2(dz / m)], pos: vec(f.pos), dist: r2(dO) });
       dust(f.pos.clone().setY(0.2), C.chalk, 6, 3, 1);
     }
@@ -763,6 +790,8 @@ function update(rawDt) {
     }
   }
   const [p, c] = fighters;
+  if (!online && !roundOver && roundTimer <= 0) roundClockTick(rawDt, p, c);
+  if (state !== 'play') return;
   updateFighter(p, lastPInp = playerInput(), dt);
   if (online) {
     updateRemote(c, dt);
@@ -848,7 +877,7 @@ function onNet(m) {
   } else if (m.t === 'hit') {  // 自分の攻撃が当たった知らせ
     const dmg = clamp(num(m.dmg), 0, 40), A = S(me), B = S(r);
     L('hit_confirmed', { dmg, kind: String(m.kind || ''), oppHp: Math.round(r.hp) });
-    me.ki = Math.min(KI_MAX, me.ki + 10); r.flash = 0.15; sfx('hit'); shake = Math.max(shake, 0.12); hitStop = 0.04;
+    r.flash = 0.15; sfx('hit'); shake = Math.max(shake, 0.12); hitStop = 0.04;
     if (A) { A.dmgDealt += dmg; if (m.kind === 'slash') A.hits++; else if (m.kind === 'air') A.airHits++; else if (m.kind === 'land') A.landHits++; else if (A.castHits[m.kind] !== undefined) A.castHits[m.kind]++; } if (B) B.dmgTaken += dmg;
     dust(r.pos.clone().setY(1.2), r.color, 12, 8); splat(r.pos.x, r.pos.z, r.css, 1.2);
     popups.push({ p: r.pos.clone().add(new THREE.Vector3(0, 2.5, 0)), text: '-' + dmg, color: CSS.chalk, life: 0.8, size: 24 });
@@ -944,6 +973,18 @@ document.querySelectorAll('.logBtn').forEach(b => b.addEventListener('click', as
 }));
 document.getElementById('logClose').addEventListener('click', () => { document.getElementById('logScreen').hidden = true; });
 
+// v0.14：時間切れ → HPの多い方の一本。同じなら15秒の延長（先に当てた方の勝ち）。延長でも決まらなければやり直し。
+let bannerMsg = '', bannerT = 0;
+function roundClockTick(rawDt, p, c) {
+  const prev = roundClock; roundClock -= rawDt;
+  if (!overtime && prev > BAL.lastSpurtSec && roundClock <= BAL.lastSpurtSec) { bannerMsg = 'ラストスパート！チョーク1.5倍'; bannerT = 1.6; L('round_phase', { phase: 'last-spurt' }); }
+  if (roundClock > 0) return;
+  if (!overtime) {
+    if (Math.round(p.hp) !== Math.round(c.hp)) { const loser = p.hp < c.hp ? p : c; if (RS) RS.koBy = 'time'; knockOut(loser); return; }
+    overtime = true; roundClock = BAL.overtimeSec; bannerMsg = '延長！先に当てた方の勝ち'; bannerT = 1.8; L('round_phase', { phase: 'overtime' }); return;
+  }
+  L('round_phase', { phase: 'redo' }); redoRound = true; startRound();  // 延長でも決まらない：本数は増やさずにやり直し
+}
 function endMatch() {
   menuBtn.hidden = true;
   state = 'result'; if (T) { T.result = score[0] > score[1] ? 'win' : 'lose'; L('match_end', { result: T.result, score: score.slice(), sec: +((performance.now() - matchT0) / 1000).toFixed(1), online }); saveLog(true); }
@@ -980,11 +1021,15 @@ function drawUI() {
   const [p, c] = fighters, s = clamp(Math.min(SW, SH * 1.6) / 900, 0.55, 1.4), pad = 16, bw = Math.min(SW * 0.36, 460);
   txt('あなた', pad, 22 * s, 20 * s, CSS.p1, 'left'); txt(online ? 'あいて' : 'CPU（' + ['やさしい', 'ふつう', 'つよい'][difficulty] + '）', SW - pad, 22 * s, 20 * s, CSS.p2, 'right');
   bar(pad, 38 * s, bw, 16 * s, p.hp / MAX_HP, CSS.p1); bar(SW - pad - bw, 38 * s, bw, 16 * s, c.hp / MAX_HP, CSS.p2, true);
-  bar(pad, 60 * s, bw * 0.55, 8 * s, p.ki / KI_MAX, p.ki >= SKILL_COST ? CSS.shield : CSS.dim);
-  bar(SW - pad - bw * 0.55, 60 * s, bw * 0.55, 8 * s, c.ki / KI_MAX, c.ki >= SKILL_COST ? CSS.shield : CSS.dim, true);
-  u.fillStyle = CSS.chalk; u.fillRect(pad + bw * 0.55 * 0.5, 57 * s, 2, 14 * s); txt('気', pad + bw * 0.55 + 8, 64 * s, 14 * s, CSS.chalk, 'left');
+  chalkCells(pad, 60 * s, bw * 0.75, 11 * s, p.ki, s);
+  chalkLevelView(SW - pad, 60 * s, 11 * s, c.ki, s);
   for (let i = 0; i < WIN_POINTS; i++) { txt(i < score[0] ? '★' : '☆', SW / 2 - 40 * s - i * 26 * s, 46 * s, 22 * s, CSS.p1); txt(i < score[1] ? '★' : '☆', SW / 2 + 40 * s + i * 26 * s, 46 * s, 22 * s, CSS.p2); }
   txt('VS', SW / 2, 46 * s, 18 * s, CSS.chalk);
+  if (!online) {  // 残り時間（ラストスパートは黄、延長は赤）
+    const t = Math.max(0, Math.ceil(roundClock)), spurt = overtime || roundClock <= BAL.lastSpurtSec;
+    txt((overtime ? '延長 ' : '') + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'), SW / 2, 20 * s, 20 * s, overtime ? LEVEL_COLOR[3] : spurt ? CSS.p1 : CSS.chalk);
+  }
+  if (bannerT > 0) { bannerT -= 1 / 60; txt(bannerMsg, SW / 2, SH * 0.32, 30 * s, CSS.p1); }
   if (online && ping.n) txt('通信 ' + Math.round(ping.last) + 'ms', SW - pad, 80 * s, 12 * s, ping.last > 200 ? CSS.p2 : CSS.dim, 'right', 'normal');
   // 相手が画面外なら矢印で知らせる
   const sc = c.pos.clone().setY(c.pos.y + 1.2).project(camera);
@@ -999,7 +1044,7 @@ function drawUI() {
   } u.globalAlpha = 1;
   // 描いている線
   if (stroke && stroke.pts.length > 1) {
-    u.strokeStyle = p.ki >= SKILL_COST ? CSS.p1 : CSS.dim; u.lineWidth = 6; u.lineCap = u.lineJoin = 'round'; u.globalAlpha = 0.9;
+    u.strokeStyle = p.ki >= MIN_SKILL_COST ? CSS.p1 : CSS.dim; u.lineWidth = 6; u.lineCap = u.lineJoin = 'round'; u.globalAlpha = 0.9;
     u.beginPath(); stroke.pts.forEach((q, i) => i ? u.lineTo(q.x, q.y) : u.moveTo(q.x, q.y)); u.stroke(); u.globalAlpha = 1;
   }
   if (stroke && stroke.id !== undefined && !touchUI) txt('まっすぐ＝砲　まる＝シールド　ジグザグ＝いなずま', SW / 2, SH * 0.2, 16 * s, CSS.p1);
@@ -1010,7 +1055,7 @@ function drawUI() {
     const shot = bullets.some(b => b.owner !== 0 && b.kind === 'line' && b.m.position.distanceTo(p.pos) < 12);
     if (inBolt || shot) {
       const blink = Math.sin(performance.now() / 70) > -0.3;
-      if (blink) txt(touchUI ? '「ダッシュ」でよけろ！' : 'Shift（ダッシュ）でよけろ！', SW / 2, SH * 0.72, 24 * s, '#fff7a8');
+      if (blink) txt(touchUI ? '「ステップ」でよけろ！' : 'Shift（ステップ）でよけろ！', SW / 2, SH * 0.72, 24 * s, '#fff7a8');
       if (T) T.input.dodgeHints = (T.input.dodgeHints || 0) + 1;
     }
   }
@@ -1020,6 +1065,28 @@ function drawUI() {
   if (touchUI) drawTouch(s);
   else if (!isLocked()) txt('クリックでマウス操作（Escでメニュー）　Q押しながら描く', SW / 2, SH - 22, 14 * s, CSS.dim);
   if (roundTimer > 0) { u.fillStyle = 'rgba(0,0,0,0.3)'; u.fillRect(0, SH / 2 - 50 * s, SW, 100 * s); txt(roundMsg, SW / 2, SH / 2, 56 * s, roundMsg === '一本とられた…' ? CSS.p2 : CSS.p1); }
+}
+// 自分のチョーク：10マス（0.5マス単位まで見える）＋数字。満タンは赤く点滅（あふれ）
+function chalkCells(x, y, w, h, ki, s) {
+  const n = KI_MAX, gap = 2, cw = (w - gap * (n - 1)) / n, full = ki >= KI_MAX, blink = full && Math.sin(performance.now() / 90) > 0;
+  for (let i = 0; i < n; i++) {
+    const cx = x + i * (cw + gap), fill = clamp(ki - i, 0, 1);
+    u.strokeStyle = 'rgba(244,241,230,0.55)'; u.lineWidth = 1.5; u.strokeRect(cx, y, cw, h);
+    if (fill > 0) { u.fillStyle = full ? (blink ? LEVEL_COLOR[4] : CSS.chalk) : fill >= 1 ? CSS.chalk : 'rgba(244,241,230,0.45)'; u.fillRect(cx, y + h * (1 - fill), cw, h * fill); }
+    if (i + 1 === BAL.cost.step || i + 1 === MIN_SKILL_COST || i + 1 === BAL.cost.zigzag) { u.fillStyle = CSS.p1; u.fillRect(cx + cw + gap / 2 - 1, y - 3 * s, 2, 3 * s); }  // 値段の目印（1・2・3）
+  }
+  txt(ki.toFixed(1), x + w + 8, y + h / 2, 15 * s, full ? LEVEL_COLOR[4] : CSS.chalk, 'left');
+  txt('チョーク', x, y + h + 10 * s, 11 * s, CSS.dim, 'left', 'normal');
+}
+// 相手のチョーク：4段階（灰＝タダの手だけ／白＝ステップ・大ジャンプ／黄＝砲・まるも／赤＝いなずまも）
+function chalkLevelView(xr, y, h, ki, s) {
+  const lv = chalkLevel(ki), col = LEVEL_COLOR[lv], blink = lv === 4 && Math.sin(performance.now() / 90) > 0;
+  for (let i = 0; i < 3; i++) {
+    const bx = xr - (3 - i) * (h + 4);
+    u.strokeStyle = 'rgba(244,241,230,0.55)'; u.lineWidth = 1.5; u.strokeRect(bx, y, h, h);
+    if (lv > i) { u.fillStyle = blink ? CSS.chalk : col; u.fillRect(bx + 1, y + 1, h - 2, h - 2); }
+  }
+  txt('チョーク：' + LEVEL_NAME[lv], xr - 3 * (h + 4) - 8, y + h / 2, 13 * s, lv ? col : CSS.dim, 'right');
 }
 // 技のコマンド表（常に表示。Hキーで小さくできる）
 let showCmd = true;
@@ -1032,28 +1099,28 @@ function glyph(kind, x, y, r, color) {
   u.stroke();
 }
 function drawCommands(p, s, pad) {
-  const fs = touchUI ? Math.max(9, 10 * s) : Math.max(11, 13 * s), lh = fs * 1.55, x0 = pad, y0 = 84 * s;
-  const canSkill = p.ki >= SKILL_COST, canBig = p.ki >= BIG_JUMP_COST;
+  const fs = touchUI ? Math.max(9, 10 * s) : Math.max(11, 13 * s), lh = fs * 1.55, x0 = pad, y0 = 96 * s;
+  const canSkill = p.ki >= MIN_SKILL_COST, canBig = p.ki >= BIG_JUMP_COST;
   if (!showCmd) { txt('H：技の表を出す', x0, y0 + lh / 2, fs, CSS.dim, 'left', 'normal'); return; }
   const skills = touchUI
-    ? [['line', '「描く」→ まっすぐ', 'チョーク砲'], ['circle', '「描く」→ まる', 'シールド'], ['zigzag', '「描く」→ ジグザグ', 'いなずま']]
-    : [['line', 'Q押しながら まっすぐ', 'チョーク砲'], ['circle', 'Q押しながら まる', 'シールド'], ['zigzag', 'Q押しながら ジグザグ', 'いなずま']];
+    ? [['line', '「描く」→ まっすぐ', 'チョーク砲 2'], ['circle', '「描く」→ まる', 'シールド 2'], ['zigzag', '「描く」→ ジグザグ', 'いなずま 3']]
+    : [['line', 'Q押しながら まっすぐ', 'チョーク砲 2'], ['circle', 'Q押しながら まる', 'シールド 2'], ['zigzag', 'Q押しながら ジグザグ', 'いなずま 3']];
   const basics = touchUI
-    ? [['二本指', '視界を回す・ピンチで寄る'], ['空中で攻撃', 'チョーク弾'], ['空中でジャンプ', '大ジャンプ（気20）'], ['ため 長押し', '気をためる']]
-    : [['二本指スワイプ', '視界を回す'], ['左クリック連打', '3連コンボ'], ['空中で左クリック', 'チョーク弾'], ['Space ×2', '大ジャンプ（気20）'], ['Shift', 'ダッシュ（むてき）'], ['E 長押し', '気をためる']];
+    ? [['二本指', '視界を回す・ピンチで寄る'], ['空中で攻撃', 'チョーク弾'], ['空中でジャンプ', '大ジャンプ 1'], ['ステップ', 'よける（むてき）1']]
+    : [['二本指スワイプ', '視界を回す'], ['左クリック連打', '3連コンボ'], ['空中で左クリック', 'チョーク弾'], ['Space ×2', '大ジャンプ 1'], ['Shift', 'ステップ（むてき）1']];
   const w = fs * 19, h = lh * (skills.length + basics.length + 2) + 10;
   u.fillStyle = 'rgba(10,22,16,0.55)'; u.fillRect(x0 - 6, y0, w, h);
   u.strokeStyle = 'rgba(244,241,230,0.35)'; u.lineWidth = 1.5; u.strokeRect(x0 - 6, y0, w, h);
   let y = y0 + lh * 0.75;
-  txt(canSkill ? '◆ 気の技（今出せる！）' : '◆ 気の技（気が半分いる）', x0, y, fs, canSkill ? CSS.p1 : CSS.dim, 'left'); y += lh;
+  txt('◆ チョークの技（数字＝マス）', x0, y, fs, canSkill ? CSS.p1 : CSS.dim, 'left'); y += lh;
   for (const [k, cmd, name] of skills) {
-    const col = canSkill ? CSS.chalk : CSS.dim;
-    glyph(k, x0 + fs * 0.8, y, fs * 0.6, canSkill ? CSS.p1 : CSS.dim);
+    const ok = p.ki >= skillCost(k), col = ok ? CSS.chalk : CSS.dim;
+    glyph(k, x0 + fs * 0.8, y, fs * 0.6, ok ? CSS.p1 : CSS.dim);
     txt(cmd, x0 + fs * 2, y, fs, col, 'left', 'normal'); txt(name, x0 + w - 16, y, fs, col, 'right'); y += lh;
   }
   txt('◆ きほん', x0, y, fs, CSS.dim, 'left'); y += lh;
   for (const [cmd, name] of basics) {
-    const dim = name.startsWith('大ジャンプ') && !canBig;
+    const dim = (name.startsWith('大ジャンプ') && !canBig) || (name.includes('むてき') && p.ki < BAL.cost.step);
     txt(cmd, x0 + fs * 0.4, y, fs, dim ? CSS.dim : CSS.chalk, 'left', 'normal'); txt(name, x0 + w - 16, y, fs, dim ? CSS.dim : CSS.chalk, 'right'); y += lh;
   }
   if (!touchUI) txt('H：この表をかくす　Esc：メニュー・やめる', x0 + w - 16, y0 + h + fs, fs * 0.85, CSS.dim, 'right', 'normal');
@@ -1090,7 +1157,7 @@ let lastPInp = null, snapAcc = 0, perfAcc = 0;
 const newFr = () => ({ n: 0, sum: 0, max: 0, slow: 0 });
 let fr = newFr(), hist = [0, 0, 0, 0, 0, 0];
 const r1 = v => Math.round(v * 10) / 10;
-const fSnap = f => ({ pos: vec(f.pos), vel: vec(f.vel), yaw: r2(f.yaw), hp: Math.round(f.hp), ki: Math.round(f.ki), ground: f.onGround, charging: f.charging,
+const fSnap = f => ({ pos: vec(f.pos), vel: vec(f.vel), yaw: r2(f.yaw), hp: Math.round(f.hp), ki: r2(f.ki), ground: f.onGround, charging: f.charging,
   shield: r2(f.shield), stun: r2(f.stun), inv: r2(f.inv), dash: r2(f.dashT), combo: f.combo, swing: f.swing > 0, ko: f.ko });
 function logFrame(raw) {
   if (!PL) return;
@@ -1133,7 +1200,7 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
-window.__game = { get playlog() { return PL; }, get state() { return state; }, get fighters() { return fighters; }, get score() { return score; }, recognize, startMatch, get cam() { return { camYaw, camPitch }; } };
+window.__game = { get round() { return { clock: roundClock, overtime, lastRoundLoser }; }, set clock(v) { roundClock = v; }, get playlog() { return PL; }, get state() { return state; }, get fighters() { return fighters; }, get score() { return score; }, recognize, startMatch, get cam() { return { camYaw, camPitch }; } };
 })();
 </script>
 </body>

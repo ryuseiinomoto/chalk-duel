@@ -147,6 +147,16 @@ main 側のログ（localStorage の最新30試合・「ログをコピー」ボ
 
 スナップショットの `input` に `touches`（画面に触れている指の数）と `twoFinger`（二本指操作中か）が入る。試合まとめ `T.input` に `twoFingerCam`（回数）と `twoFingerPinch`（ピンチした回数）が入る。
 
+### 5.5d チョークのコスト（v0.14a〜）
+
+| type | 中身 |
+| --- | --- |
+| `pips` | チョークの出入り。`op`：`spend`（`what` に step/bigJump/line/circle/zigzag、`n` に払った量、`before`）／`cap`（10マスで満タンになった） |
+| `overflow` | ラウンドの終わりに、満タンで止まっていた秒数（両者） |
+| `round_phase` | `last-spurt`（残り20秒）／`overtime`（延長）／`redo`（延長でも決まらずやり直し） |
+
+`round_end` に `overtime` と `overflowSec`、`koBy` に `time`（時間切れ）や `sudden-<種類>`（延長で先に当てた）が入る。チョークは 0〜10 なので、ログの `ki` は小数2桁で残す。
+
 ### 5.6 状態のスナップショット（`snap`、0.1秒おき、試合中のみ）
 
 | 中身 |

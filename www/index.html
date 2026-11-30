@@ -38,7 +38,7 @@
       黒板の上で1対1。先に<b>3本</b>とった方の勝ち！<br>
       <b>移動</b> WASD　<b>カメラ</b> マウス　<b>攻撃</b> 左クリック（連打でコンボ／空中ならチョーク弾）<br>
       <b>ジャンプ</b> Space（空中でもう一回＝大ジャンプ、気を使う）　<b>ダッシュ</b> Shift　<b>ため</b> E長押し<br>
-      <b>右ドラッグで描く</b>：まっすぐ＝チョーク砲　まる＝シールド　ジグザグ＝いなずま（気を半分使う）<br>
+      <b>Qを押しながらマウスで描く</b>（右ドラッグでもOK）：まっすぐ＝チョーク砲　まる＝シールド　ジグザグ＝いなずま（気を半分使う）<br>
       スマホ：左でスティック、右でカメラ、タップで攻撃、「描く」を押してから線を描く
     </div>
     <div class="btns">
@@ -57,7 +57,7 @@
 'use strict';
 // ================= 設定 =================
 const R = 15;                         // アリーナ半径
-const WIN_POINTS = 3, MAX_HP = 120, KI_MAX = 100, SKILL_COST = 50, BIG_JUMP_COST = 20;
+const WIN_POINTS = 3, MAX_HP = 180, KI_MAX = 100, SKILL_COST = 50, BIG_JUMP_COST = 20;
 const GRAV = 32, JUMP_V = 11.5, BIG_JUMP_V = 16, MOVE = 7.5, DASH = 24;
 const C = { chalk: 0xf4f1e6, p1: 0xffe36b, p2: 0xff8fb8, board: 0x1f3a2e, shield: 0xbfe9ff, bolt: 0xfff7a8, wood: 0x6b4526 };
 const CSS = { chalk: '#f4f1e6', p1: '#ffe36b', p2: '#ff8fb8', dim: 'rgba(244,241,230,0.4)', shield: '#bfe9ff' };
@@ -244,7 +244,7 @@ let T = null, RS = null, saving = Promise.resolve();
 const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0,
   chargeSec: 0, blocked: 0, casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0 });
 function telemetryStart() {
-  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.4-3d',
+  T = { matchId: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString(), version: '0.5-3d',
     difficulty: ['やさしい', 'ふつう', 'つよい'][difficulty],
     device: { touch: touchUI, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, ua: navigator.userAgent.slice(0, 140) },
     input: { pointerLock: 0, dragCam: 0, keysMove: 0 }, rounds: [], strokes: { tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 },
@@ -287,7 +287,7 @@ const keys = {};
 let pendingAttack = false, pendingDash = false, pendingJump = false;
 let stroke = null, drawMode = false, touchUI = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
 let joy = null, camTouch = null, chargeHold = null, mouseL = null;
-let virt = { x: 0, y: 0 };
+let virt = { x: 0, y: 0 }, lastMouse = null;
 const capture = e => { try { glCanvas.setPointerCapture(e.pointerId); } catch (_) {} };
 const isLocked = () => document.pointerLockElement === glCanvas;
 addEventListener('keydown', e => {
@@ -298,9 +298,10 @@ addEventListener('keydown', e => {
   if (e.code === 'Space') pendingJump = true;
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK') pendingDash = true;
   if (e.code === 'KeyJ') pendingAttack = true;
+  if (e.code === 'KeyQ' && !stroke) { virt = { x: SW / 2, y: SH / 2 }; if (!isLocked() && lastMouse) virt = { x: lastMouse.x, y: lastMouse.y }; stroke = { id: 'key', pts: [{ x: virt.x, y: virt.y }] }; if (T) T.input.qDraw = (T.input.qDraw || 0) + 1; }
   if (T && /Key[WASD]/.test(e.code)) T.input.keysMove++;
 });
-addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'KeyQ' && stroke && stroke.id === 'key') { finishStroke(stroke); stroke = null; } });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 glCanvas.addEventListener('contextmenu', e => e.preventDefault());
 
@@ -356,6 +357,7 @@ glCanvas.addEventListener('pointermove', e => {
     else { rotateCam(e.movementX * 0.0028, e.movementY * 0.0022); if (T) T.input.pointerLock++; }
     return;
   }
+  lastMouse = p;
   if (stroke) { addStrokePt(p); return; }
   if (mouseL) {
     const dx = p.x - mouseL.x, dy = p.y - mouseL.y;
@@ -412,7 +414,7 @@ function finishStroke(s) {
   const me = fighters[0]; if (!me || me.ko || roundOver) return;
   const g = recognize(s.pts);
   if (T) T.strokes[g.type]++;
-  if (g.type === 'tap') { pendingAttack = true; return; }
+  if (g.type === 'tap') { if (s.id === 'key') popup(me, 'Qを押したままマウスで描いてな', CSS.dim, 20); else pendingAttack = true; return; }
   if (g.type === 'none') {
     if (T && T.failedStrokes.length < 20) { const st = Math.max(1, Math.ceil(s.pts.length / 24)); T.failedStrokes.push({ m: g.m, pts: s.pts.filter((_, i) => i % st === 0).map(p => [Math.round(p.x), Math.round(p.y)]) }); }
     popup(me, 'しっぱい…', CSS.dim); sfx('fizzle'); return;
@@ -686,11 +688,13 @@ function drawUI() {
     u.strokeStyle = p.ki >= SKILL_COST ? CSS.p1 : CSS.dim; u.lineWidth = 6; u.lineCap = u.lineJoin = 'round'; u.globalAlpha = 0.9;
     u.beginPath(); stroke.pts.forEach((q, i) => i ? u.lineTo(q.x, q.y) : u.moveTo(q.x, q.y)); u.stroke(); u.globalAlpha = 1;
   }
+  if (stroke && stroke.id !== undefined && !touchUI) txt('まっすぐ＝砲　まる＝シールド　ジグザグ＝いなずま', SW / 2, SH * 0.2, 16 * s, CSS.p1);
+  if (!touchUI && !stroke && p.ki >= SKILL_COST && !roundOver) txt('技が出せる！ Q を押しながらマウスで描く', pad, 84 * s, 14 * s, CSS.shield, 'left');
   if (drawMode && !stroke) txt('描いてな！（まっすぐ／まる／ジグザグ）', SW / 2, SH * 0.25, 18 * s, CSS.p1);
   // 照準の点
   if (!touchUI) { u.fillStyle = 'rgba(244,241,230,0.6)'; u.beginPath(); u.arc(SW / 2, SH / 2, 2.5, 0, 7); u.fill(); }
   if (touchUI) drawTouch(s);
-  else if (!isLocked()) txt('クリックでマウス操作（Escで解除）　右ドラッグで描く', SW / 2, SH - 22, 14 * s, CSS.dim);
+  else if (!isLocked()) txt('クリックでマウス操作（Escで解除）　Q押しながら描く', SW / 2, SH - 22, 14 * s, CSS.dim);
   if (roundTimer > 0) { u.fillStyle = 'rgba(0,0,0,0.3)'; u.fillRect(0, SH / 2 - 50 * s, SW, 100 * s); txt(roundMsg, SW / 2, SH / 2, 56 * s, roundMsg === '一本とられた…' ? CSS.p2 : CSS.p1); }
 }
 function drawTouch(s) {

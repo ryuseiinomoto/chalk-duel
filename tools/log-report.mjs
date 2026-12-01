@@ -27,6 +27,8 @@ console.log(`  記録した時間 ${(lastT / 1000).toFixed(1)}秒`);
 console.log('  種類ごとの件数:', Object.entries(count(ev, 'type')).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}=${v}`).join(' '));
 
 console.log('\n■ 試合');
+// v0.14d：ルール（v14／classic）。古いログには入っていない
+for (const m of of('match_start')) console.log(`  ${m.matchId}: ルール ${m.rules || '（記録なし）'}${m.online ? '（ネット対戦）' : ''}／${m.difficulty}`);
 for (const m of of('match_end')) console.log(`  ${m.mid}: ${m.result === 'win' ? 'かち' : 'まけ'} ${m.score.join(' - ')}（${m.sec}秒）`);
 for (const r of of('round_end')) console.log(`  R${r.r} ${r.winner === 'player' ? 'あなた' : 'CPU'}の勝ち ${r.sec}秒 KO=${r.koBy} 残りHP ${r.hpLeft.join('/')}`);
 if (of('left_midway').length) console.log(`  途中でやめた: ${of('left_midway').length}回`);

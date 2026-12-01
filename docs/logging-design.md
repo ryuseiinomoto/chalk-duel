@@ -173,6 +173,18 @@ main 側のログ（localStorage の最新30試合・「ログをコピー」ボ
 - ラウンドの集計（`player`・`cpu`）に `guards`・`erases`・`rpsWins`・`rpsLosses`・`rpsBy`（ルールごとの回数）・`closeHits`。`snap` の各人に `act`・`lag`・`kuzure`・`chase`。
 - 入力の数（`T.input`）に `guardKey`・`guardMouse`・`guardBtn`・`eraseKey`・`eraseBtn`。`stroke` の `src` から `right-drag` はなくなった（右クリックは受け）。
 
+### 5.5f ルールの切りかえ（v0.14d〜）
+
+タイトルで「v0.14ルール（チョーク＋じゃんけん）」と「クラシック（v0.12）」を選べる。
+
+| type | 中身 |
+| --- | --- |
+| `rules` | ルールを変えた・読み込んだ。`rules`：`v14`／`classic`、`saved`（自分で選んで覚えたか。ネット対戦で相手のルールに合わせたときは false） |
+
+- `match_start` と試合の記録（`T`）に `rules` が入る。ログを読むときは、まずこれで分ける。
+- クラシックの試合は v0.12 と同じ形：`ki` は 0〜100、`charge`（ため）が出る、`stroke` の `src` に `right-drag` が戻る、`act`・`rps`・時計の `round_phase` は出ない。
+- ネット対戦は部屋を作った側のルールで遊ぶ（`start` のメッセージに `rules` が入る）。
+
 ### 5.6 状態のスナップショット（`snap`、試合中のみ。ログサーバーでは0.1秒おき、それ以外は0.5秒おき）
 
 | 中身 |

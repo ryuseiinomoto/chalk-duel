@@ -11,6 +11,10 @@
 - スマホ：左下でスティック、右下でカメラ、タップで攻撃、ボタンで攻撃・ジャンプ・ダッシュ・ため。画面の上のほう（点線より上）に指で線を描くと技が出る
 
 ## 友達とネット対戦
+**試作版（v0.14ルール＋エイム補助）** は https://ryuseiinomoto.github.io/chalk-duel/proto/ で遊べる（`proto/` フォルダ。`proto/extended-prototype` ブランチの `www/` を写したもの）。
+- 部屋はいつもの版とは別（部屋コードが同じでも、いつもの版の人とはつながらない）。友達にも `/proto/` のURLを開いてもらう
+- 試作版を更新したら、`proto/extended-prototype` の `www/index.html`・`playlog.js`・`vendor/` を `proto/` に写し直し、部屋の名前 `chalkduel-v1-`／`BroadcastChannel('chalkduel-'` を `chalkduel-proto-` に変える
+
 公開URL https://ryuseiinomoto.github.io/chalk-duel/ を2人とも開く。
 1. 1人が「友達と対戦：部屋を作る」を押す → 4けたの部屋コードが出る
 2. もう1人がそのコードを入れて「部屋に入る」

@@ -3,8 +3,9 @@
 // モデル: VRM1_Constraint_Twist_Sample (c) 2022 pixiv Inc.、VRM Public License 1.0
 //
 // ゲーム側（www/index.html）からは window.ChalkAvatar だけを使う:
-//   ChalkAvatar.init({scene, renderer, camera})  ページを開いたときに1回。2体ぶんを先に読み込む
-//   ChalkAvatar.attach(id, m)                    makeFighterMesh() の戻り値に取り付ける（読み込みが終わってから差し替わる）
+//   ChalkAvatar.init({scene, renderer, camera})  ページを開いたときに1回
+//   ChalkAvatar.load(id)                         先に読み込んでおく（スキンを選んだとき）
+//   ChalkAvatar.setSkin(id, m, on)               makeFighterMesh() の戻り値 m を3Dキャラにする／チョーク人形に戻す
 //   m.avatar.sync(f, now)                        毎フレーム。f はゲームのキャラの状態
 // 読み込みに失敗したら何もしない（元のチョーク人形のまま遊べる）。
 import {VRMLoaderPlugin, VRMUtils} from '@pixiv/three-vrm';
@@ -543,46 +544,67 @@ function build(gltf, id) {
 }
 
 // ------------------------------------------------------------ ゲームとの接続
+// スキンは選ばれたときに初めて読み込む（最初は全員チョーク人形なので、選ばない人には何も読み込ませない）
 const ready = [null, null];
 let env = null;
 
 function init(e) {
   env = e;
-  for (const id of [0, 1]) {
-    ready[id] = fetchModel()
-      .then(parse)
-      .then((gltf) => {
-        const av = build(gltf, id);
-        // 画面の外に置いて1回描かせる（絵と描き方の準備を、試合が始まる前にすませる）
-        av.group.position.set(0, -200, 0);
-        env.scene.add(av.group);
-        return av;
-      })
-      .catch((err) => {
-        console.warn('[ChalkAvatar] 読み込めませんでした。チョーク人形のまま続けます。', err);
-        return null;
-      });
-  }
-  return Promise.all(ready);
 }
 
-function attach(id, m) {
-  if (!ready[id]) return m;
-  ready[id].then((av) => {
+function load(id) {
+  return (ready[id] ||= fetchModel()
+    .then(parse)
+    .then((gltf) => {
+      const av = build(gltf, id);
+      // 画面の外に置いて1回描かせる（絵と描き方の準備を、試合が始まる前にすませる）
+      av.group.position.set(0, -200, 0);
+      env.scene.add(av.group);
+      return av;
+    })
+    .catch((err) => {
+      console.warn('[ChalkAvatar] 読み込めませんでした。チョーク人形のまま続けます。', err);
+      ready[id] = null;
+      return null;
+    }));
+}
+
+// m（makeFighterMesh の戻り値）の見た目を切りかえる。on = true で3Dキャラ、false でチョーク人形
+function setSkin(id, m, on) {
+  m.wantAvatar = !!on;
+  if (!on) {
+    const av = m.avatar;
     if (!av) return;
+    m.avatar = null;
+    for (const o of m.fig || []) o.visible = true;
+    if (av.stick) {
+      av.stick.position.copy(av.stickPos);
+      av.stick.scale.copy(av.stickScale);
+      m.pivot.add(av.stick);
+      av.stick = null;
+    }
+    av.group.position.set(0, -200, 0);
+    env.scene.add(av.group);
+    return;
+  }
+  if (m.avatar) return;
+  load(id).then((av) => {
+    if (!av || !m.wantAvatar || m.avatar) return;
     for (const o of m.fig || []) o.visible = false;
     av.group.position.set(0, 0, 0);
     m.g.add(av.group);
     // 大きなチョークを手に持たせる
     const stick = m.pivot && m.pivot.children[0];
     if (stick) {
+      av.stick = stick;
+      av.stickPos = stick.position.clone();
+      av.stickScale = stick.scale.clone();
       stick.position.set(0, 0, 0.5);
       stick.scale.set(0.6, 0.85, 0.6);
       av.grip.add(stick);
     }
     m.avatar = av;
   });
-  return m;
 }
 
-window.ChalkAvatar = {init, attach, ready: () => Promise.all(ready)};
+window.ChalkAvatar = {init, load, setSkin, ready: () => Promise.all(ready)};

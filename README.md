@@ -51,7 +51,7 @@ App Store 提出には Apple Developer Program（年 12,980円前後）への登
 
 ## キャラクター（3Dモデル）
 
-対戦キャラは VRM の3Dモデルです（[vrm-stage](https://github.com/ryuseiinomoto/vrm-stage) の「廃墟の街」の見た目を、対戦用に組み直したもの）。相手は同じキャラの色ちがい。
+最初は全員チョーク人形です。タイトル画面の「スキン」で「ねこ耳パーカー」を選ぶと、自分のキャラが VRM の3Dモデルになります（[vrm-stage](https://github.com/ryuseiinomoto/vrm-stage) の「廃墟の街」の見た目を、対戦用に組み直したもの）。選んだスキンは覚えていて、ネット対戦では相手の画面にも出ます（2人とも選んだら、相手は色ちがい）。モデルは選んだときに初めて読み込みます。
 
 | 場所 | 内容 |
 |---|---|
@@ -62,7 +62,7 @@ App Store 提出には Apple Developer Program（年 12,980円前後）への登
 
 - `avatar-src/` を直したら `npm install` のあと `npm run build:avatar` でまとめ直す
 - モデルを差し替えるとき: `python3 tools/optimize-vrm.py 元のファイル.vrm www/models/girl.vrm`
-- URL に `?chara=chalk` を付けると、元のチョーク人形で遊べる（重さの比較用）。モデルが読み込めなかったときも自動でチョーク人形になる
+- モデルが読み込めなかったときは、自動でチョーク人形のまま遊べる
 
 ### クレジット
 

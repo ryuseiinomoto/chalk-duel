@@ -66,6 +66,7 @@ button.go { background: var(--teal); color: #06241f; border-color: transparent; 
     <button id="bench" class="go">10秒計測する</button>
     <button id="qual">画質: 高</button>
     <button id="crowd">キャラ: 2体</button>
+    <button id="wipe">床を消す</button>
   </div>
   <div id="help">移動: WASD / 左側をドラッグ　カメラ: 右側をドラッグ　技: 1・2・3キー</div>
   <div id="stickHint"></div>
@@ -336,6 +337,137 @@ function updateSparks(dt) {
 }
 for (let k = 0; k < PN; k++) pPos[k * 3 + 1] = -99;
 
+// ---------- インク(攻撃したところに自分の色が飛び散り、しばらくすると消える) ----------
+// 床の上に透明な板を1枚かさね、そこへ2Dで塗る。どこを攻撃したかが床の色で分かる。
+// 消し方: 塗る紙を「2.5秒ごとの束」4枚に分ける。束を閉じてから4.5秒はそのまま、そのあと1.5秒で薄くなって消える。
+// → 塗ったインクは 6〜8.5秒 で消える。薄くするのは描くときの濃さを変えるだけなので、紙を描き直さない(軽い)。
+const FLOOR_R = ARENA + 1, INK_PX = 1024, PX = INK_PX / (FLOOR_R * 2);
+const INK_SLOT = 2.5, INK_HOLD = 4.5, INK_FADE = 1.5, INK_N = 4;  // INK_N * INK_SLOT > INK_SLOT + INK_HOLD + INK_FADE であること
+const inks = [];
+for (let i = 0; i < INK_N; i++) {
+  const c = document.createElement('canvas'); c.width = c.height = INK_PX;
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  inks.push({ g: c.getContext('2d'), tex, start: -1e9, used: false, dirty: false });
+}
+let inkCur = 0, ink = inks[0].g, inkClock = 0, inkWait = 0; inks[0].start = 0;
+// 4枚を古い順に重ねて1回で描く(光と影の計算は1回ぶん)
+const inkU = { uInk0: { value: null }, uInk1: { value: null }, uInk2: { value: null }, uInk3: { value: null }, uFade: { value: new THREE.Vector4(1, 1, 1, 1) } };
+const inkMat = new THREE.MeshPhongMaterial({ map: inks[0].tex, transparent: true, depthWrite: false, shininess: 70, specular: 0x555555,
+  polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+inkMat.customProgramCacheKey = () => 'ink4';
+inkMat.onBeforeCompile = (sh) => {
+  Object.assign(sh.uniforms, inkU);
+  sh.fragmentShader = 'uniform sampler2D uInk0, uInk1, uInk2, uInk3;\nuniform vec4 uFade;\n' + sh.fragmentShader.replace('#include <map_fragment>', `
+    vec3 inkP = vec3(0.0); float inkA = 0.0; vec4 s;
+    s = texture2D(uInk0, vMapUv); s.a *= uFade.x; inkP = s.rgb * s.a + inkP * (1.0 - s.a); inkA = s.a + inkA * (1.0 - s.a);
+    s = texture2D(uInk1, vMapUv); s.a *= uFade.y; inkP = s.rgb * s.a + inkP * (1.0 - s.a); inkA = s.a + inkA * (1.0 - s.a);
+    s = texture2D(uInk2, vMapUv); s.a *= uFade.z; inkP = s.rgb * s.a + inkP * (1.0 - s.a); inkA = s.a + inkA * (1.0 - s.a);
+    s = texture2D(uInk3, vMapUv); s.a *= uFade.w; inkP = s.rgb * s.a + inkP * (1.0 - s.a); inkA = s.a + inkA * (1.0 - s.a);
+    vec3 inkC = inkP / max(inkA, 1e-4);
+    diffuseColor *= vec4(inkC, inkA);
+    totalEmissiveRadiance += inkC * 0.18;`);
+};
+{
+  const m = new THREE.Mesh(new THREE.CircleGeometry(FLOOR_R, 64), inkMat);
+  m.rotation.x = -Math.PI / 2; m.position.y = 0.004; m.receiveShadow = true; m.renderOrder = 1; scene.add(m);
+}
+function inkOrder() {  // 古い束から順に uInk0..3 へ
+  for (let j = 0; j < INK_N; j++) inkU['uInk' + j].value = inks[(inkCur + 1 + j) % INK_N].tex;
+}
+inkOrder();
+function updateInk(dt, raw) {
+  inkClock += dt;
+  if (inkClock - inks[inkCur].start >= INK_SLOT) {  // 次の束へ。いちばん古い束はもう消え切っているので白紙にして使い回す
+    inkCur = (inkCur + 1) % INK_N; const b = inks[inkCur];
+    if (b.used) { b.g.clearRect(0, 0, INK_PX, INK_PX); b.used = false; b.tex.needsUpdate = true; }
+    b.start = inkClock; ink = b.g; inkOrder();
+  }
+  const f = inkU.uFade.value;
+  for (let j = 0; j < INK_N; j++) {
+    const b = inks[(inkCur + 1 + j) % INK_N], age = inkClock - (b.start + INK_SLOT) - INK_HOLD;
+    f.setComponent(j, b === inks[inkCur] ? 1 : 1 - ease(Math.max(0, age) / INK_FADE));
+  }
+  // 塗った紙はまとめて送る(毎コマ送ると重いので 1/20 秒ごと)
+  inkWait -= raw;
+  if (inkWait <= 0) for (const b of inks) if (b.dirty) { b.tex.needsUpdate = true; b.dirty = false; inkWait = 0.05; }
+}
+const hex = (c) => '#' + c.toString(16).padStart(6, '0');
+const shade = (c, k) => { const r = (c >> 16) * k, g = (c >> 8 & 255) * k, b = (c & 255) * k; return `rgb(${r | 0},${g | 0},${b | 0})`; };
+const rnd = (a, b) => a + Math.random() * (b - a);
+function dot(x, y, r) { ink.beginPath(); ink.arc(x, y, r, 0, 6.283); ink.fill(); }
+// いびつな丸(インクのかたまり)
+function blob(x, y, r) {
+  const n = 12, pts = [];
+  for (let i = 0; i < n; i++) { const a = i / n * 6.283 + rnd(-0.15, 0.15), rr = r * rnd(0.78, 1.15); pts.push([x + Math.cos(a) * rr, y + Math.sin(a) * rr]); }
+  ink.beginPath();
+  const mid = (i) => { const p = pts[i % n], q = pts[(i + 1) % n]; return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; };
+  let m = mid(n - 1); ink.moveTo(m[0], m[1]);
+  for (let i = 0; i < n; i++) { m = mid(i); ink.quadraticCurveTo(pts[i][0], pts[i][1], m[0], m[1]); }
+  ink.fill();
+}
+// 中心から外へのびる、先が丸いしずく
+function streak(x, y, a, r0, len, w) {
+  const c = Math.cos(a), s = Math.sin(a), px = -s, py = c;
+  const bx = x + c * r0, by = y + s * r0, tx = x + c * (r0 + len), ty = y + s * (r0 + len);
+  ink.beginPath(); ink.moveTo(bx + px * w, by + py * w); ink.lineTo(tx + px * w * 0.35, ty + py * w * 0.35);
+  ink.lineTo(tx - px * w * 0.35, ty - py * w * 0.35); ink.lineTo(bx - px * w, by - py * w); ink.fill();
+  dot(tx, ty, w * 0.55);
+  if (Math.random() < 0.6) dot(tx + c * w * rnd(1.2, 2.6), ty + s * w * rnd(1.2, 2.6), w * rnd(0.25, 0.5));
+}
+// size: 本体の半径(m)。dx,dz: 飛び散る向き(0なら全方向)
+function splat(x, z, color, size, dx = 0, dz = 0, spikes = 1) {
+  const cx = (x / (FLOOR_R * 2) + 0.5) * INK_PX, cy = (z / (FLOOR_R * 2) + 0.5) * INK_PX, r = size * PX;
+  const dl = Math.hypot(dx, dz), base = Math.atan2(dz, dx);
+  if (size > 0.5) { ink.fillStyle = shade(color, 0.62); blob(cx, cy, r * 1.08); }  // ふちを少し暗く
+  ink.fillStyle = hex(color);
+  blob(cx, cy, r);
+  const n = Math.round((3 + size * 4) * spikes);
+  for (let i = 0; i < n; i++) {
+    const aimed = dl > 0.01 && Math.random() < 0.7;
+    const a = aimed ? base + rnd(-0.7, 0.7) : rnd(0, 6.283);
+    streak(cx, cy, a, r * 0.55, r * rnd(0.4, aimed ? 2.2 : 1.1), r * rnd(0.16, 0.3));
+  }
+  for (let i = 0; i < n * 2; i++) {  // まわりの丸いしぶき
+    const a = dl > 0.01 && Math.random() < 0.6 ? base + rnd(-0.9, 0.9) : rnd(0, 6.283), d = r * rnd(1.3, 3.2);
+    dot(cx + Math.cos(a) * d, cy + Math.sin(a) * d, r * rnd(0.06, 0.18));
+  }
+  inks[inkCur].dirty = inks[inkCur].used = true;
+}
+function clearInk() { for (const b of inks) { b.g.clearRect(0, 0, INK_PX, INK_PX); b.used = false; b.dirty = true; } for (const d of drops) d.on = false; }
+
+// 空中を飛んで床に落ちるインクのしずく(1回の描画でまとめて出す)
+const DN = 180, drops = [];
+const dropMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshToonMaterial({ gradientMap: gradMap }), DN);
+dropMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); dropMesh.frustumCulled = false; dropMesh.castShadow = true; scene.add(dropMesh);
+const dummy = new THREE.Object3D(), dropC = new THREE.Color(), aim = new THREE.Vector3();
+for (let i = 0; i < DN; i++) { drops.push({ on: false, p: new THREE.Vector3(), v: new THREE.Vector3(), r: 0, color: 0 }); dropMesh.setColorAt(i, dropC.set(0xffffff)); }
+let dropNext = 0;
+// dir があればその向きへ多めに飛ばす
+function spray(pos, color, n, speed, dir = null, up = 3, size = 0.09) {
+  for (let i = 0; i < n; i++) {
+    const idx = dropNext, d = drops[idx]; dropNext = (dropNext + 1) % DN;
+    const a = dir && Math.random() < 0.75 ? Math.atan2(dir.x, dir.z) + rnd(-0.8, 0.8) : rnd(0, 6.283), v = speed * rnd(0.35, 1.1);
+    d.on = true; d.p.copy(pos); d.v.set(Math.sin(a) * v, up * rnd(0.4, 1.2), Math.cos(a) * v); d.r = size * rnd(0.6, 1.4); d.color = color;
+    dropMesh.setColorAt(idx, dropC.set(color));
+  }
+  dropMesh.instanceColor.needsUpdate = true;
+}
+function updateDrops(dt) {
+  for (let i = 0; i < DN; i++) {
+    const d = drops[i];
+    if (d.on) {
+      d.v.y -= 22 * dt; d.p.addScaledVector(d.v, dt);
+      if (d.p.y <= 0) { d.on = false; splat(d.p.x, d.p.z, d.color, d.r * 3.2, d.v.x, d.v.z, 0.5); }
+    }
+    if (d.on) {
+      dummy.position.copy(d.p); dummy.lookAt(aim.copy(d.p).add(d.v));
+      const st = 1 + Math.min(1.8, d.v.length() * 0.09); dummy.scale.set(d.r, d.r, d.r * st);
+    } else dummy.scale.setScalar(0);
+    dummy.updateMatrix(); dropMesh.setMatrixAt(i, dummy.matrix);
+  }
+  dropMesh.instanceMatrix.needsUpdate = true;
+}
+
 let shake = 0, hitStop = 0;
 const fwd = (f) => new THREE.Vector3(Math.sin(f.yaw), 0, Math.cos(f.yaw));
 function ringBurst(pos, color, size, dur = 0.35, flat = false) {
@@ -343,12 +475,15 @@ function ringBurst(pos, color, size, dur = 0.35, flat = false) {
   m.position.copy(pos); if (flat) m.rotation.x = -Math.PI / 2;
   effect(m, dur, (k) => { if (!flat) m.quaternion.copy(camera.quaternion); m.scale.setScalar(0.2 + ease(k) * size); m.material.opacity = 1 - k; });
 }
-function hit(target, from, power, color) {
+function hit(target, from, power, color, inkColor) {
   if (target.stun > 0.25) return;
   target.flash = 1; target.act = { type: 'hit', t: 0, dur: 0.5 }; target.stun = 0.5;
   const d = target.pos.clone().sub(from).setY(0).normalize();
-  target.vel.copy(d.multiplyScalar(power));
   const p = target.pos.clone(); p.y = 1.2;
+  // 当たったところに攻撃した側のインクがドバっと広がり、しずくが奥へ飛び散る
+  splat(target.pos.x, target.pos.z, inkColor, 1.0 + power * 0.06, d.x, d.z, 1.3);
+  spray(p, inkColor, 16 + (power | 0), 5 + power * 0.35, d, 4);
+  target.vel.copy(d.multiplyScalar(power));
   sparks(p, color, 22, 7); sparks(p, 0xffffff, 8, 4);
   ringBurst(p, color, 2.2); ringBurst(p, 0xffffff, 1.2, 0.2);
   shake = Math.max(shake, 0.25 + power * 0.02); hitStop = 0.07;
@@ -364,13 +499,18 @@ function slash(f, target) {
     const outer = new THREE.Mesh(FG.arc, addMat(f.pal.acc, 0.9)), inner = new THREE.Mesh(FG.arcIn, addMat(0xffffff, 1));
     tilt.add(outer, inner);
     let done = false;
+    // 振った瞬間、剣先からインクが前へ散る
+    spray(g.position, f.pal.acc, 10, 7, dir, 2.5);
+    const side = new THREE.Vector3(dir.z, 0, -dir.x), drip = new THREE.Vector3();
     effect(g, 0.42, (k, dt) => {
       g.position.addScaledVector(dir, 17 * dt * (1 - k * 0.6));
       const s = 0.6 + ease(k) * 0.9; g.scale.set(s, s, s);
       outer.material.opacity = 0.9 * (1 - k * k); inner.material.opacity = 1 - k;
       if (Math.random() < 0.6) sparks(g.position, f.pal.acc, 1, 2, 0.5);
-      if (!done && g.position.distanceTo(target.pos.clone().setY(1.15)) < 1.7) { done = true; hit(target, f.pos, 9, f.pal.acc); }
-    });
+      // 三日月の左右の端からインクがしたたり、通り道が床に残る
+      if (Math.random() < 0.8) { drip.copy(g.position).addScaledVector(side, rnd(-1.3, 1.3) * s); spray(drip, f.pal.acc, 1, 2, dir, 0.5, 0.08); }
+      if (!done && g.position.distanceTo(target.pos.clone().setY(1.15)) < 1.7) { done = true; hit(target, f.pos, 9, f.pal.acc, f.pal.acc); }
+    }, () => { if (!done) spray(g.position, f.pal.acc, 10, 4, dir, 1); });
     shake = Math.max(shake, 0.08);
   } };
 }
@@ -390,8 +530,9 @@ function cannon(f, target) {
       if (!alive) return;
       g.position.addScaledVector(dir, 24 * dt); halo.scale.setScalar(0.36 + Math.sin(k * 60) * 0.05);
       sparks(g.position, 0xffb224, 1, 1.2, 0);
+      if (Math.random() < 0.45) spray(g.position, f.pal.acc, 1, 1.5, dir, 0.3, 0.07);  // 弾の通り道にしずく
       const d = g.position.distanceTo(target.pos.clone().setY(1.3));
-      if (d < 0.9) { alive = false; e.t = e.dur; hit(target, f.pos, 13, 0xffb224); }
+      if (d < 0.9) { alive = false; e.t = e.dur; hit(target, f.pos, 13, 0xffb224, f.pal.acc); splat(target.pos.x, target.pos.z, f.pal.acc, 1.5, dir.x, dir.z, 0.8); }
     });
   } };
 }
@@ -423,7 +564,9 @@ function lightning(f, target) {
     bolt(spot); flashLight.position.set(spot.x, 3, spot.z); flashLight.intensity = 60; flashAmt = 0.3;
     ringBurst(spot, 0xfff2a0, 5, 0.45, true); ringBurst(spot, 0xb48cff, 3.2, 0.6, true);
     sparks(spot.clone().setY(0.4), 0xfff2a0, 34, 9, 5);
-    if (target.pos.distanceTo(spot) < 2.2) { target.stun = 0; hit(target, f.pos, 6, 0xfff2a0); }
+    // 落ちたところを中心に、全方向へ大きく塗る
+    splat(spot.x, spot.z, f.pal.acc, 2.4, 0, 0, 1.4); spray(spot.clone().setY(0.3), f.pal.acc, 30, 8, null, 6, 0.11);
+    if (target.pos.distanceTo(spot) < 2.2) { target.stun = 0; hit(target, f.pos, 6, 0xfff2a0, f.pal.acc); }
     shake = Math.max(shake, 0.45);
   });
 }
@@ -456,6 +599,7 @@ canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel
 $('s1').onclick = () => slash(me, foe); $('s2').onclick = () => cannon(me, foe); $('s3').onclick = () => lightning(me, foe);
 $('qual').onclick = () => { quality = quality === 'high' ? 'low' : 'high'; $('qual').textContent = '画質: ' + (quality === 'high' ? '高' : '軽'); applyQuality(); };
 $('crowd').onclick = () => { crowdIdx = (crowdIdx + 1) % CROWD.length; setCrowd(); };
+$('wipe').onclick = clearInk;
 
 // ---------- コマ数の計測 ----------
 const recent = []; let fpsTimer = 0, bench = null;
@@ -533,7 +677,8 @@ function loop() {
     const e = fx[i]; e.t += dt; const k = Math.min(1, e.t / e.dur); e.update(k, dt, e);
     if (e.t >= e.dur) { scene.remove(e.obj); e.obj.traverse(o => { if (o.material && o.material !== boltMat && o.material !== boltCore) o.material.dispose(); }); fx.splice(i, 1); if (e.done) e.done(); }
   }
-  updateSparks(dt);
+  updateSparks(dt); updateDrops(dt);
+  updateInk(dt, raw);
   flashLight.intensity *= Math.exp(-raw * 14);
   if (flashAmt > 0.005) { flashAmt *= Math.exp(-raw * 10); $('flash').style.opacity = flashAmt.toFixed(3); } else if (flashAmt) { flashAmt = 0; $('flash').style.opacity = 0; }
   // カメラ(自分のうしろ上から)
@@ -548,7 +693,7 @@ function loop() {
 setCrowd(); applyQuality();
 camera.position.set(0, 4, 11);
 if (matchMedia('(pointer: coarse)').matches) $('help').textContent = '左側をドラッグで移動　右側をドラッグでカメラ';
-window.__look = { me, foe, slash, cannon, lightning, fx };
+window.__look = { me, foe, slash, cannon, lightning, fx, splat, clearInk, camera, inkStep: (sec) => { for (let t = 0; t < sec; t += 0.1) updateInk(0.1, 1); return inkU.uFade.value.toArray(); }, setCam: (y, p) => { camYaw = y; camPitch = p; } };
 loop();
 </script>
 <!--PAGE-END-->

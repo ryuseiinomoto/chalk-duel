@@ -48,3 +48,23 @@ npx cap open ios   # Xcodeが開くので、実機かシミュレータで実行
 ```
 App Store 提出には Apple Developer Program（年 12,980円前後）への登録と、
 `capacitor.config.json` の `appId` を自分のもの（例: com.あなたの名前.chalkduel）に変えることが必要。
+
+## キャラクター（3Dモデル）
+
+最初は全員チョーク人形です。タイトル画面の「スキン」で「ねこ耳パーカー」を選ぶと、自分のキャラが VRM の3Dモデルになります（[vrm-stage](https://github.com/ryuseiinomoto/vrm-stage) の「廃墟の街」の見た目を、対戦用に組み直したもの）。選んだスキンは覚えていて、ネット対戦では相手の画面にも出ます（2人とも選んだら、相手は色ちがい）。モデルは選んだときに初めて読み込みます。
+
+| 場所 | 内容 |
+|---|---|
+| `www/models/girl.vrm` | モデル本体（スマホ向けに絵を小さくしたもの） |
+| `avatar-src/avatar.js` | 読み込み、色、小物、動き（立ち・走り・ジャンプ・ダッシュ・ため・斬り・のけぞり） |
+| `avatar-src/outfit.js` | パーカーと厚底ぐつ（vrm-stage から持ってきたもの） |
+| `www/vendor/avatar.bundle.js` | 上の2つと three-vrm を1つにまとめたもの。ゲームはこれを読み込む |
+
+- `avatar-src/` を直したら `npm install` のあと `npm run build:avatar` でまとめ直す
+- モデルを差し替えるとき: `python3 tools/optimize-vrm.py 元のファイル.vrm www/models/girl.vrm`
+- モデルが読み込めなかったときは、自動でチョーク人形のまま遊べる
+
+### クレジット
+
+- モデル: `VRM1_Constraint_Twist_Sample` (c) 2022 pixiv Inc.、[VRM Public License 1.0](https://vrm.dev/licenses/1.0/)。配布元は [vrm-c/vrm-specification](https://github.com/vrm-c/vrm-specification/tree/master/samples/VRM1_Constraint_Twist_Sample)。髪と目の色を変え、絵を小さくして使っています。
+- [@pixiv/three-vrm](https://github.com/pixiv/three-vrm)（MIT）、[three.js](https://threejs.org/)（MIT）

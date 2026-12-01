@@ -20,6 +20,8 @@
   .sub { color:var(--p1); font-size:clamp(18px,3vw,36px); font-weight:700; letter-spacing:0.2em; }
   .how { max-width:900px; font-size:clamp(12px,1.7vw,18px); line-height:1.7; opacity:0.88; }
   .how b { color:var(--p1); font-weight:700; }
+  #skinRow { align-items:center; } #skinRow[hidden] { display:none; } .skinLabel { color:var(--chalk,#f4f1e6); opacity:0.8; font-weight:700; }
+  #skinRow button { font-size:0.8em; opacity:0.6; } #skinRow button.on { opacity:1; outline:3px solid var(--p1); }
   .btns { display:flex; gap:14px; flex-wrap:wrap; justify-content:center; }
   button { font:inherit; font-size:clamp(18px,2.6vw,28px); font-weight:700; color:var(--chalk); background:transparent;
     border:3px solid var(--chalk); border-radius:6px; padding:10px 26px; cursor:pointer; }
@@ -50,6 +52,9 @@
     <div class="btns">
       <button data-d="0">やさしい</button><button data-d="1">ふつう</button><button data-d="2">つよい</button>
     </div>
+    <div class="btns" id="skinRow" hidden>
+      <span class="skinLabel">スキン</span><button data-skin="chalk">チョーク</button><button data-skin="neko">ねこ耳パーカー</button>
+    </div>
     <div class="btns" id="onlineRow">
       <button id="hostBtn">友達と対戦：部屋を作る</button>
       <input id="roomInput" placeholder="部屋コード" maxlength="4" inputmode="numeric" autocomplete="off">
@@ -78,6 +83,7 @@
   </div>
 </div>
 <script src="vendor/three.min.js"></script>
+<script src="vendor/avatar.bundle.js"></script>
 <script src="vendor/peerjs.min.js"></script>
 <script src="playlog.js"></script>
 <script>
@@ -189,6 +195,13 @@ const wall = new THREE.Mesh(new THREE.CylinderGeometry(48, 48, 18, 48, 1, true),
 wall.position.y = 7; scene.add(wall);
 
 // ================= キャラクター =================
+// スキン（見た目）。最初は全員チョーク人形。タイトル画面で選んだスキンは自分のキャラだけに付く（ネット対戦では相手にも見える）
+const AV = window.ChalkAvatar || null;
+if (AV) AV.init({ scene, renderer, camera });
+const SKINS = AV ? ['chalk', 'neko'] : ['chalk'];
+let mySkin = 'chalk';
+try { const s = localStorage.getItem('chalkduel-skin'); if (SKINS.includes(s)) mySkin = s; } catch (e) {}
+function applySkin(f, skin) { f.skin = SKINS.includes(skin) ? skin : 'chalk'; if (AV) AV.setSkin(f.id, f.m, f.skin === 'neko'); }
 function makeFighterMesh(color) {
   const g = new THREE.Group();
   const white = toon(C.chalk), mine = toon(color), black = new THREE.MeshBasicMaterial({ color: 0x111111 });
@@ -197,6 +210,7 @@ function makeFighterMesh(color) {
   for (const sx of [-0.16, 0.16]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), black); e.position.set(sx, 2.0, 0.41); e.scale.z = 0.5; g.add(e); }
   const scarf = withOutline(new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.12, 8, 18), mine)); scarf.position.y = 1.55; scarf.rotation.x = Math.PI / 2; g.add(scarf);
   const tail = withOutline(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.07, 0.75), mine)); tail.position.set(0.15, 1.5, -0.55); g.add(tail);
+  const fig = g.children.slice();  // チョーク人形の体（3Dキャラに入れ替わったら隠す）
   // 武器：大きなチョーク
   const pivot = new THREE.Group(); pivot.position.set(0.55, 1.25, 0.05); g.add(pivot);
   const stick = withOutline(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 1.6, 10), mine), 1.15);
@@ -211,11 +225,11 @@ function makeFighterMesh(color) {
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.6, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3 }));
   shadow.rotation.x = -Math.PI / 2;
   scene.add(g); scene.add(shadow);
-  return { g, body, head, pivot, shield, ring, shadow, mats: [white] };
+  return { g, body, head, pivot, shield, ring, shadow, mats: [white], fig, avatar: null };
 }
 function makeFighter(id) {
   const color = id ? C.p2 : C.p1;
-  return { id, color, css: id ? CSS.p2 : CSS.p1, m: makeFighterMesh(color),
+  return { id, color, css: id ? CSS.p2 : CSS.p1, m: makeFighterMesh(color), skin: 'chalk',
     pos: new THREE.Vector3(id ? 8 : -8, 0, 0), vel: new THREE.Vector3(), yaw: id ? -Math.PI / 2 : Math.PI / 2,
     hp: MAX_HP, ki: 50, onGround: true, usedBig: false, bigJump: false,
     atkCd: 0, combo: 0, comboT: 0, swing: 0, dashT: 0, dashCd: 0, stun: 0, inv: 1.2, shield: 0, flash: 0, airCd: 0,
@@ -395,6 +409,7 @@ function startMatch(d, isOnline) {
   online = !!isOnline && !!net; difficulty = d; score = [0, 0]; roundNo = 0; lastHeard = performance.now(); resetFloor(); telemetryStart();
   L('match_start', { difficulty: T.difficulty, matchId: T.matchId, online, role: online ? (net.host ? 'host' : 'guest') : null }); L('screen', { screen: 'play' });
   if (!fighters.length) fighters = [makeFighter(0), makeFighter(1)];
+  applySkin(fighters[0], mySkin); if (!online) applySkin(fighters[1], 'chalk');
   startRound(); state = 'play';
   document.getElementById('titleScreen').hidden = true; document.getElementById('resultScreen').hidden = true;
   paused = false; menuBtn.hidden = false; document.getElementById('menuScreen').hidden = true;
@@ -763,6 +778,7 @@ function syncMesh(f, now) {
   m.g.visible = !(f.inv > 0 && Math.floor(f.inv * 15) % 2);
   m.mats[0].color.setHex(f.flash > 0 ? 0xffffff : C.chalk); m.mats[0].emissive && m.mats[0].emissive.setHex(f.flash > 0 ? 0x666666 : 0);
   m.shadow.position.set(f.pos.x, 0.02, f.pos.z); m.shadow.scale.setScalar(Math.max(0.4, 1 - f.pos.y * 0.08));
+  if (m.avatar) { m.g.rotation.z = 0; m.avatar.sync(f, now); }
 }
 function update(rawDt) {
   updateParticles(rawDt);
@@ -787,7 +803,7 @@ function update(rawDt) {
     updateRemote(c, dt);
     netTick -= rawDt;
     ping.timer -= rawDt; if (ping.timer <= 0) { ping.timer = 2; netSend({ t: 'ping', ts: performance.now() }); }
-    if (netTick <= 0) { netTick = 0.05; netSend({ t: 's', p: p.pos.toArray(), v: p.vel.toArray(), yaw: p.yaw, hp: p.hp, ki: p.ki, sh: p.shield, inv: p.inv, ch: p.charging, g: p.onGround }); }
+    if (netTick <= 0) { netTick = 0.05; netSend({ t: 's', p: p.pos.toArray(), v: p.vel.toArray(), yaw: p.yaw, hp: p.hp, ki: p.ki, sh: p.shield, inv: p.inv, ch: p.charging, g: p.onGround, sk: mySkin }); }
     if (performance.now() - lastHeard > 6000) { netLost('相手との接続が切れたで'); return; }
   } else updateFighter(c, roundOver || roundTimer > 0 ? { mx: 0, mz: 0 } : cpuInput(c, p, dt), dt);
   for (const b of bullets) {
@@ -846,6 +862,7 @@ function onNet(m) {
   if (m.t === 's') {
     r.netT = vec(m.p); r.netV = vec(m.v); r.netYaw = num(m.yaw); if (!r.netInit) { r.pos.copy(r.netT); r.netInit = true; }
     r.hp = clamp(num(m.hp), 0, MAX_HP); r.ki = clamp(num(m.ki), 0, KI_MAX); r.shield = num(m.sh); r.inv = num(m.inv); r.charging = !!m.ch; r.onGround = !!m.g;
+    if ((m.sk || 'chalk') !== r.skin) applySkin(r, m.sk);
   } else if (m.t === 'slash') {
     r.swing = 0.2; r.combo = clamp(num(m.combo) | 0, 0, 2); r.yaw = num(m.yaw); sfx('swing'); if (S(r)) S(r).attacks++;
     const p = vec(m.p), d = p.distanceTo(me.pos); let da = Math.abs(Math.atan2(me.pos.x - p.x, me.pos.z - p.z) - r.yaw); if (da > Math.PI) da = Math.PI * 2 - da;
@@ -1107,6 +1124,16 @@ function drawTouch(s) {
 }
 
 // ================= 画面遷移 =================
+// スキン選択（選んだら覚えておく。3Dキャラは選んだときに読み込みはじめる）
+if (SKINS.length > 1) {
+  const row = document.getElementById('skinRow'); row.hidden = false;
+  const show = () => row.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.skin === mySkin));
+  row.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    mySkin = b.dataset.skin; try { localStorage.setItem('chalkduel-skin', mySkin); } catch (e) {}
+    if (mySkin === 'neko') AV.load(0); show(); L('skin', { skin: mySkin });
+  }));
+  show(); if (mySkin === 'neko') AV.load(0);
+}
 document.querySelectorAll('#titleScreen button[data-d]').forEach(b => b.addEventListener('click', () => startMatch(+b.dataset.d)));
 document.getElementById('againBtn').addEventListener('click', () => { if (net) { netSend({ t: 'rematch' }); startMatch(0, true); } else startMatch(difficulty); });
 document.getElementById('backBtn').addEventListener('click', () => {

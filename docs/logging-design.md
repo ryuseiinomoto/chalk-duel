@@ -115,9 +115,6 @@ tools/log-report.mjs … 1セッション分を読んで要点を表示
 | `reflect` | シールドで弾をはね返した |
 | `bullet_end` | 弾が消えた理由（hit/ground/out/expired） |
 | `bolt_strike` | いなずまが落ちた、当たったか |
-| `bolt_aim` | いなずまを出したときの、ねらいのずれ（`off` m）と落ちるまでの時間（`delay` 秒）。遠いほど大きい（v0.14b） |
-| `wave_end` | バツ斬りが終わった。`went`（進んだ距離）、`dmg`、`end`：hit／shield／faded（消えた）／out（場外）（v0.14b） |
-| `spike_step` | とげ山をふんだ。`hit`：ダメージが入ったか（v0.14b） |
 | `ko` | KOされた側、原因 |
 
 ### 5.5 CPU の考え
@@ -141,49 +138,6 @@ tools/log-report.mjs … 1セッション分を読んで要点を表示
 オンラインでは相手は人なので、`who` は `cpu` ではなく `opponent` になる。`match_start` に `online` と `role`（host/guest）が入る。スナップショットには `online` `paused` `pingMs` が入る。
 
 main 側のログ（localStorage の最新30試合・「ログをコピー」ボタン）はそのまま残している。試合まとめ `T` は main の `T.net`（遅れ・取りこぼし）とこちらの追加項目の両方を持つ。
-
-### 5.5c スマホの二本指（v0.13〜）
-
-| type | 中身 |
-| --- | --- |
-| `touch_gesture` | 二本指操作の開始・終了。`from`：`camera`（視界の指に2本目を足した）／`together`（スティック側とほぼ同時に2本置いた）。終了時は長さ（ms）、真ん中の移動量、ズームの倍率、終わったときのカメラ距離 |
-
-スナップショットの `input` に `touches`（画面に触れている指の数）と `twoFinger`（二本指操作中か）が入る。試合まとめ `T.input` に `twoFingerCam`（回数）と `twoFingerPinch`（ピンチした回数）が入る。
-
-### 5.5d チョークのコスト（v0.14a〜）
-
-| type | 中身 |
-| --- | --- |
-| `pips` | チョークの出入り。`op`：`spend`（`what` に step/bigJump/line/circle/vee/zigzag/cross、`n` に払った量、`before`）／`cap`（10マスで満タンになった） |
-| `overflow` | ラウンドの終わりに、満タンで止まっていた秒数（両者） |
-| `round_phase` | `x2`（残り30秒・2倍タイム）／`x3`（残り10秒・3倍タイム）／`overtime`（延長）／`redo`（延長でも決まらずやり直し） |
-
-`round_end` に `overtime` と `overflowSec`、`koBy` に `time`（時間切れ）や `sudden-<種類>`（延長で先に当てた）が入る。チョークは 0〜10 なので、ログの `ki` は小数2桁で残す。
-
-### 5.5e 近い間合いのじゃんけん（v0.14c〜、ブランチ2）
-
-| type | 中身 |
-| --- | --- |
-| `act` | 近い間合いの手。`k`：`slash`（斬る）／`guard`（受け）／`erase`（消す）／`chase`（追い斬り）／`finisher`（決め）。`ph`：`start`／`hit`／`whiff`（空ぶり）／`cancel`（消すの取り消し）／`release`（受けを離した。`ms` と `early`＝はじきの0.2秒以内か）／`break`（受けが割れた）。`stage`（斬るの段）、`dist`、`oppAct`（そのときの相手の手）、消すは `res`（`grab`／`break`／`breakShield`／`whiff`／`dodged-step`／`dodged-jump`） |
-| `rps` | 読み勝ち・あいこ。`win`／`lose`（あいこは null）、`rule`：`parry`（はじき）／`break`・`breakShield`（くずし）／`interrupt`・`crushDraw`（つぶし）／`jump`（見切り）／`punish`（すき刺し）／`land`・`landShield`（大ジャンプのくずし）／`clash`（カキン）。`dmg`、`gain`（勝った側が得たマス。1ラウンド4マスまで）、`dist`、両者の `ki` |
-
-- `pips` の `what` に `guardHold`（受けを押し続けて減った）・`guardChip`（受けで砲を受けて削られた）・`finisher`、`op` に `gain`（読み勝ちで+0.5）が増えた。
-- `damage` の `kind` に `rps`・`chase`・`finisher`・`erase`、受けで砲を受けたときは `guarded: true`。`damage_blocked` の `reason` に `guard`。
-- `ai` に `oppAct` と、`act` の `erase`・`guard`。CPU のタグに `finisher`／`chase`／`see-erase`／`punish`／`erase-guard`／`close-slash`／`close-guard`／`close-erase`。
-- ラウンドの集計（`player`・`cpu`）に `guards`・`erases`・`rpsWins`・`rpsLosses`・`rpsBy`（ルールごとの回数）・`closeHits`。`snap` の各人に `act`・`lag`・`kuzure`・`chase`。
-- 入力の数（`T.input`）に `guardKey`・`guardMouse`・`guardBtn`・`eraseKey`・`eraseBtn`。`stroke` の `src` から `right-drag` はなくなった（右クリックは受け）。
-
-### 5.5f ルールの切りかえ（v0.14d〜）
-
-タイトルで「v0.14ルール（チョーク＋じゃんけん）」と「クラシック（v0.12）」を選べる。
-
-| type | 中身 |
-| --- | --- |
-| `rules` | ルールを変えた・読み込んだ。`rules`：`v14`／`classic`、`saved`（自分で選んで覚えたか。ネット対戦で相手のルールに合わせたときは false） |
-
-- `match_start` と試合の記録（`T`）に `rules` が入る。ログを読むときは、まずこれで分ける。
-- クラシックの試合は v0.12 と同じ形：`ki` は 0〜100、`charge`（ため）が出る、`stroke` の `src` に `right-drag` が戻る、`act`・`rps`・時計の `round_phase` は出ない。
-- ネット対戦は部屋を作った側のルールで遊ぶ（`start` のメッセージに `rules` が入る）。
 
 ### 5.6 状態のスナップショット（`snap`、試合中のみ。ログサーバーでは0.1秒おき、それ以外は0.5秒おき）
 

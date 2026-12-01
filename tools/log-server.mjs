@@ -38,7 +38,6 @@ function handleLog(req, res, sid) {
   req.on('end', () => {
     if (size > MAX_BODY) return;
     const s = sessionDir(sid);
-    fs.mkdirSync(s.dir, { recursive: true });  // 途中でフォルダを消されても書けるように
     const lines = Buffer.concat(chunks).toString('utf8').split('\n').filter(Boolean);
     const good = [];
     for (const line of lines) {

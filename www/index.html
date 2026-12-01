@@ -345,7 +345,7 @@ let online = false, net = null, netTick = 0, lastHeard = 0;
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
-const GAME_VERSION = '0.12.1-3d';
+const GAME_VERSION = '0.12.2-3d';
 let matchT0 = 0;
 const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
 // 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
@@ -911,8 +911,13 @@ function netReady(tr) {
   net = tr; lastHeard = performance.now();
   if (tr.host) { netSend({ t: 'start' }); startMatch(0, true); } else setStatus('つながった！はじまるで…');
 }
+// 今ひらいている部屋（つなぎ口）。新しく部屋を作る／入るときは、前のを必ず閉じる。
+// 閉じへんと、自分で作った部屋に自分で入れてしまって、自分の分身と対戦になる
+let curPeer = null, hostCode = null;
 function openRoom(code, host) {
   if (net) { try { net.close(); } catch (e) {} net = null; }
+  if (curPeer) { try { curPeer.destroy(); } catch (e) {} curPeer = null; }
+  hostCode = host ? code : null;
   if (new URLSearchParams(location.search).get('local')) {  // テスト用：同じブラウザの別タブ同士でつなぐ
     const ch = new BroadcastChannel('chalkduel-' + code); let done = false, timer = null;
     const tr = { send: o => ch.postMessage(o), close: () => { clearInterval(timer); ch.close(); }, host };
@@ -925,19 +930,22 @@ function openRoom(code, host) {
   }
   if (typeof Peer === 'undefined') { setStatus('ネット対戦はこのページでは使われへん。公開URL版で遊んでな'); return; }
   const id = 'chalkduel-v1-' + code, peer = host ? new Peer(id) : new Peer();
+  curPeer = peer; const live = () => peer === curPeer;  // 前の部屋から遅れて届いた知らせは無視する
   const wire = c => {
-    c.on('open', () => netReady({ send: o => c.send(o), close: () => { try { c.close(); } catch (e) {} try { peer.destroy(); } catch (e) {} }, host }));
-    c.on('data', onNet); c.on('close', () => netLost('相手との接続が切れたで')); c.on('error', () => netLost('通信エラーが起きたで'));
+    c.on('open', () => { if (!live()) { try { c.close(); } catch (e) {} return; } netReady({ send: o => c.send(o), close: () => { try { c.close(); } catch (e) {} try { peer.destroy(); } catch (e) {} if (live()) { curPeer = null; hostCode = null; } }, host }); });
+    c.on('data', m => { if (live()) onNet(m); }); c.on('close', () => { if (live()) netLost('相手との接続が切れたで'); }); c.on('error', () => { if (live()) netLost('通信エラーが起きたで'); });
   };
   setStatus(host ? '部屋を作ってる…' : '部屋をさがしてる…');
-  peer.on('open', () => { if (host) setStatus(`部屋コード ${code}　これを友達に伝えてな。入ってくるのを待ってるで…`); else wire(peer.connect(id, { reliable: true })); });
-  if (host) peer.on('connection', c => { if (net) { c.close(); return; } wire(c); });
-  peer.on('disconnected', () => netEvent('signal-disconnected'));
-  peer.on('error', e => { const t = e && e.type; netEvent('peer-error', { type: t });
+  peer.on('open', () => { if (!live()) return; if (host) setStatus(`部屋コード ${code}　これを友達に伝えてな。入ってくるのを待ってるで…`); else wire(peer.connect(id, { reliable: true })); });
+  if (host) peer.on('connection', c => { if (net || !live()) { c.close(); return; } wire(c); });
+  peer.on('disconnected', () => { if (live()) netEvent('signal-disconnected'); });
+  peer.on('error', e => { if (!live()) return; const t = e && e.type; netEvent('peer-error', { type: t });
     setStatus(t === 'unavailable-id' ? 'その部屋コードは使われてる。もう一回押してな' : t === 'peer-unavailable' ? 'その部屋が見つからへん。コードを確かめてな' : 'つながらへんかった（' + (t || 'エラー') + '）'); });
 }
 document.getElementById('hostBtn').addEventListener('click', () => { audio(); openRoom(String(Math.floor(1000 + Math.random() * 9000)), true); });
-document.getElementById('joinBtn').addEventListener('click', () => { audio(); const c = document.getElementById('roomInput').value.replace(/\D/g, ''); if (c.length !== 4) { setStatus('4けたの部屋コードを入れてな'); return; } openRoom(c, false); });
+document.getElementById('joinBtn').addEventListener('click', () => { audio(); const c = document.getElementById('roomInput').value.replace(/\D/g, ''); if (c.length !== 4) { setStatus('4けたの部屋コードを入れてな'); return; }
+  if (c === hostCode && !net) { setStatus(`${c} は自分の部屋のコードやで。友達に入れてもらってな（このまま待ってたらええ）`); return; }
+  openRoom(c, false); });
 document.getElementById('roomInput').addEventListener('keydown', e => e.stopPropagation());
 
 // ---- メニュー（途中でやめる） ----

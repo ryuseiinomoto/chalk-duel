@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>チョーク決闘 画面まわりの完成イメージ</title>
+<style>
+  :root { --board:#1f3a2e; --deep:#0f1d17; --chalk:#f4f1e6; --p1:#ffe36b; --p2:#ff8fb8; --ready:#bfe9ff; --wood:#6b4526;
+    --dim:rgba(244,241,230,0.45); color-scheme:dark; }
+  html,body { margin:0; background:#0a120e; color:var(--chalk);
+    font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Yu Gothic","IPAGothic",sans-serif; }
+  body { padding:24px 16px 48px; display:flex; flex-direction:column; align-items:center; gap:28px; }
+  h1 { font-size:20px; margin:0; font-weight:700; }
+  p.lead { margin:0; max-width:900px; font-size:14px; line-height:1.7; color:var(--dim); text-align:center; }
+  .frame { width:1280px; }
+  .screen { position:relative; width:1280px; height:720px; overflow:hidden; background:var(--board);
+    border:14px solid var(--wood); box-sizing:border-box; border-radius:6px; }
+  /* 黒板のかすれ：黒板消しの跡 */
+  .screen::before { content:""; position:absolute; inset:0; pointer-events:none;
+    background:
+      linear-gradient(100deg, transparent 8%, rgba(244,241,230,0.045) 14%, transparent 30%),
+      linear-gradient(96deg, transparent 52%, rgba(244,241,230,0.04) 60%, transparent 74%),
+      linear-gradient(-8deg, transparent 60%, rgba(244,241,230,0.03) 70%, transparent 82%); }
+  .tag { position:absolute; left:12px; bottom:10px; font-size:12px; color:var(--dim); }
+  svg { display:block; }
+  .chalk { fill:none; stroke:var(--chalk); stroke-linecap:round; stroke-linejoin:round; filter:url(#rough); }
+
+  /* ---------- タイトル ---------- */
+  #title .name { position:absolute; left:0; right:0; top:62px; text-align:center; font-size:92px; font-weight:800; letter-spacing:0.06em; line-height:1; }
+  #title .en { position:absolute; left:0; right:0; top:170px; text-align:center; font-size:20px; letter-spacing:0.42em; color:var(--dim); }
+  #title .glyphs { position:absolute; left:0; right:0; top:228px; display:flex; justify-content:center; gap:70px; }
+  .g { width:210px; text-align:center; }
+  .g svg { margin:0 auto 10px; }
+  .g .act { font-size:15px; color:var(--dim); }
+  .g .skill { font-size:24px; font-weight:700; margin-top:2px; }
+  #title .choose { position:absolute; left:0; right:0; top:478px; display:flex; justify-content:center; gap:28px; }
+  .bigbtn { width:330px; padding:20px 0 18px; border:3px solid var(--chalk); border-radius:8px; text-align:center; }
+  .bigbtn .t { font-size:30px; font-weight:800; }
+  .bigbtn .d { font-size:14px; color:var(--dim); margin-top:6px; }
+  .bigbtn.focus { border-width:5px; padding:18px 0 16px; background:rgba(244,241,230,0.08); }
+  #title .how { position:absolute; left:0; right:0; top:618px; text-align:center; font-size:17px; }
+  #title .how span { border-bottom:2px solid var(--chalk); padding-bottom:2px; }
+  #title .dev { position:absolute; right:14px; bottom:10px; font-size:12px; color:var(--dim); }
+
+  /* ---------- 戦闘 ---------- */
+  #battle .world { position:absolute; inset:0; }
+  .hud-name { position:absolute; top:16px; font-size:20px; font-weight:700; }
+  .hp { position:absolute; top:44px; width:440px; height:18px; border:2px solid var(--chalk); border-radius:3px; box-sizing:border-box; overflow:hidden; }
+  .hp i { position:absolute; top:0; bottom:0; }
+  .ki { position:absolute; top:70px; width:242px; height:10px; border:2px solid var(--dim); border-radius:3px; box-sizing:border-box; }
+  .ki i { position:absolute; top:0; bottom:0; left:0; }
+  .ki.ready { border:3px solid var(--ready); height:12px; top:69px; }
+  .ki .half { position:absolute; left:50%; top:-5px; bottom:-5px; width:2px; background:var(--chalk); }
+  .ki-label { position:absolute; top:88px; font-size:15px; font-weight:700; }
+  .stars { position:absolute; top:30px; left:0; right:0; text-align:center; font-size:24px; letter-spacing:0.12em; }
+  .stars b { font-weight:400; }
+  .menu { position:absolute; top:74px; left:50%; transform:translateX(-50%); font-size:13px; color:var(--dim); border:2px solid var(--dim); border-radius:5px; padding:2px 10px; }
+  .dodge { position:absolute; left:0; right:0; top:128px; text-align:center; font-size:34px; font-weight:800; color:var(--chalk); }
+  .dodge span { border:3px solid var(--chalk); border-radius:6px; padding:4px 18px; background:rgba(15,29,23,0.7); }
+  .hit { position:absolute; left:668px; top:452px; font-size:30px; font-weight:800; color:var(--p2); }
+  .cmd { position:absolute; left:16px; bottom:34px; font-size:13px; color:var(--dim); border:2px solid var(--dim); border-radius:5px; padding:4px 10px; }
+  .note { position:absolute; font-size:13px; color:var(--deep); background:var(--chalk); border-radius:4px; padding:3px 8px; font-weight:700; }
+  .note::after { content:""; position:absolute; width:2px; background:var(--chalk); }
+  .n1 { left:742px; top:306px; } .n1::after { left:-34px; top:11px; width:34px; height:2px; }
+  .n2 { left:272px; top:92px; } .n2::after { left:26px; top:-28px; height:28px; }
+  .n4 { left:880px; top:136px; } .n4::after { left:-22px; top:11px; width:22px; height:2px; }
+  .n5 { left:226px; bottom:38px; } .n5::after { left:-40px; top:11px; width:40px; height:2px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <filter id="rough"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="4" result="n"/>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="2.6"/></filter>
+</svg>
+
+<h1>チョーク決闘 画面まわりの完成イメージ</h1>
+<p class="lead">これは方向を見るための絵で、ゲームの実画面とちがう。キャラと舞台は仮の線画。</p>
+
+<div class="frame"><div class="screen" id="title">
+  <div class="name">チョーク決闘</div>
+  <div class="en">CHALK DUEL</div>
+  <div class="glyphs">
+    <div class="g">
+      <svg width="170" height="130" viewBox="0 0 170 130"><path class="chalk" stroke-width="9" d="M22 100 L148 30"/></svg>
+      <div class="act">まっすぐ描く</div><div class="skill">チョーク砲</div>
+    </div>
+    <div class="g">
+      <svg width="170" height="130" viewBox="0 0 170 130"><path class="chalk" stroke-width="9" d="M132 52 A50 46 0 1 0 136 76"/></svg>
+      <div class="act">まるを描く</div><div class="skill">シールド</div>
+    </div>
+    <div class="g">
+      <svg width="170" height="130" viewBox="0 0 170 130"><path class="chalk" stroke-width="9" d="M18 104 L56 26 L88 104 L122 26 L152 96"/></svg>
+      <div class="act">ジグザグに描く</div><div class="skill">いなずま</div>
+    </div>
+  </div>
+  <div class="choose">
+    <div class="bigbtn focus"><div class="t">ひとりで遊ぶ</div><div class="d">CPUと戦う。強さは次でえらぶ</div></div>
+    <div class="bigbtn"><div class="t">友達と対戦</div><div class="d">部屋を作るか、コードで入る</div></div>
+  </div>
+  <div class="how"><span>遊び方を見る</span></div>
+  <div class="dev">ログをコピー</div>
+  <div class="tag">イメージ 1：タイトル</div>
+</div></div>
+
+<div class="frame"><div class="screen" id="battle">
+  <svg class="world" width="1252" height="692" viewBox="0 0 1252 692">
+    <!-- 奥の壁と床 -->
+    <rect x="0" y="0" width="1252" height="300" fill="#19301f"/>
+    <path d="M0 300 H1252" stroke="rgba(244,241,230,0.35)" stroke-width="2"/>
+    <g stroke="rgba(244,241,230,0.13)" stroke-width="2" fill="none">
+      <path d="M626 300 L-500 692 M626 300 L-120 692 M626 300 L260 692 M626 300 L626 692 M626 300 L992 692 M626 300 L1372 692 M626 300 L1752 692"/>
+      <path d="M210 340 H1042 M90 400 H1162 M-60 490 H1312 M-300 620 H1552"/>
+    </g>
+    <!-- 相手（仮の線画） -->
+    <g class="chalk" style="stroke:#ff8fb8" stroke-width="5" transform="translate(660 250)">
+      <circle cx="0" cy="-36" r="15"/><path d="M0 -20 V26 M0 -6 L-24 12 M0 -6 L26 -16 M0 26 L-14 62 M0 26 L16 62"/>
+    </g>
+    <!-- 自分（仮の線画、後ろ姿） -->
+    <g class="chalk" style="stroke:#ffe36b" stroke-width="9" transform="translate(560 520)">
+      <circle cx="0" cy="-92" r="34"/><path d="M0 -56 V46 M0 -24 L-58 14 M0 -24 L62 -40 M0 46 L-34 132 M0 46 L38 132"/>
+    </g>
+    <!-- 照準と、技が出せる印 -->
+    <circle cx="626" cy="318" r="3" fill="rgba(244,241,230,0.8)"/>
+    <path d="M604 318 A22 22 0 0 1 648 318" fill="none" stroke="#bfe9ff" stroke-width="4" stroke-linecap="round"/>
+    <path d="M618 350 L634 350 M626 342 L626 358" stroke="#bfe9ff" stroke-width="3" stroke-linecap="round" transform="rotate(45 626 350)"/>
+    <text x="626" y="378" text-anchor="middle" font-size="13" font-weight="700" fill="#bfe9ff">技 OK</text>
+  </svg>
+
+  <div class="hud-name" style="left:16px;color:var(--p1)">あなた</div>
+  <div class="hud-name" style="right:16px;color:var(--p2)">CPU（ふつう）</div>
+  <div class="hp" style="left:16px"><i style="left:0;width:58%;background:var(--p1)"></i><i style="left:58%;width:12%;background:#fff"></i></div>
+  <div class="hp" style="right:16px"><i style="right:0;width:81%;background:var(--p2)"></i></div>
+  <div class="ki ready" style="left:16px"><i style="width:72%;background:var(--ready)"></i><div class="half"></div></div>
+  <div class="ki-label" style="left:16px;color:var(--ready)">気 ◆ 技が出せる</div>
+  <div class="ki" style="right:16px"><i style="left:auto;right:0;width:30%;background:var(--dim)"></i><div class="half"></div></div>
+  <div class="stars"><b style="color:var(--p1)">☆ ★ ★</b>　<span style="font-size:18px">VS</span>　<b style="color:var(--p2)">★ ☆ ☆</b></div>
+  <div class="menu">≡ メニュー（Esc）</div>
+
+  <div class="dodge"><span>Shift でよけろ！</span></div>
+  <div class="hit">-12</div>
+  <div class="cmd">技の表（H でひらく）</div>
+
+  <div class="note n1">技が出せる印を照準のそばに</div>
+  <div class="note n2">減った分が一瞬白く残る</div>
+  <div class="note n4">点滅やめて、1回だけ大きく</div>
+  <div class="note n5">慣れたら小さくたたむ</div>
+  <div class="tag" style="left:auto;right:12px">イメージ 2：戦闘中</div>
+</div></div>
+</body>
+</html>

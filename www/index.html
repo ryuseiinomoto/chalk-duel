@@ -25,8 +25,8 @@
     border:3px solid var(--chalk); border-radius:6px; padding:10px 26px; cursor:pointer; }
   button:hover, button:focus-visible { color:var(--p1); border-color:var(--p1); outline:none; }
   .logBtn { font-size:clamp(12px,1.6vw,16px); border-width:2px; opacity:0.8; padding:6px 16px; }
-  .ruleBtn { font-size:clamp(13px,1.8vw,18px); border-width:2px; padding:6px 14px; opacity:0.55; }
-  .ruleBtn[aria-checked="true"] { opacity:1; color:var(--p1); border-color:var(--p1); background:rgba(255,227,107,0.12); }
+  .ruleBtn, .optBtn { font-size:clamp(13px,1.8vw,18px); border-width:2px; padding:6px 14px; opacity:0.55; }
+  .ruleBtn[aria-checked="true"], .optBtn[aria-checked="true"] { opacity:1; color:var(--p1); border-color:var(--p1); background:rgba(255,227,107,0.12); }
   #onlineRow button { font-size:clamp(14px,2vw,20px); border-width:2px; }
   input { font:inherit; font-size:clamp(14px,2vw,20px); width:7em; text-align:center; color:var(--chalk); background:rgba(0,0,0,0.3); border:2px solid var(--chalk); border-radius:6px; padding:10px; }
   #netStatus { color:var(--p1); min-height:1.7em; }
@@ -41,9 +41,9 @@
   <div class="overlay" id="titleScreen">
     <div class="title">チョーク決闘</div>
     <div class="sub">CHALK DUEL 3D</div>
-    <div class="btns" id="rulesRow" role="radiogroup" aria-label="ルール">
+    <div class="btns"><div class="btns" id="rulesRow" role="radiogroup" aria-label="ルール">
       <button class="ruleBtn" data-rules="v14" role="radio">v0.14ルール：チョーク＋じゃんけん</button><button class="ruleBtn" data-rules="classic" role="radio">クラシック（v0.12）</button>
-    </div>
+    </div><button class="optBtn aimBtn" role="switch">エイム補助：ON</button></div>
     <div class="how" id="howClassic" hidden>
       黒板の上で1対1。先に<b>3本</b>とった方の勝ち！<br>
       <b>移動</b> WASD　<b>カメラ</b> マウス／トラックパッド二本指（ピンチで寄る・引く）　<b>攻撃</b> 左クリック／J（連打でコンボ／空中ならチョーク弾）<br>
@@ -54,7 +54,7 @@
     </div>
     <div class="how" id="howV14">
       黒板の上で1対1。先に<b>2本</b>とった方の勝ち！（1ラウンド60秒）<br>
-      <b>移動</b> WASD　<b>カメラ</b> マウス／トラックパッド二本指（ピンチで寄る・引く）　<b>ジャンプ</b> Space（空中でもう一回＝大ジャンプ）　<b>ステップ</b> Shift<br>
+      <b>移動</b> WASD　<b>カメラ</b> マウス／トラックパッド二本指（ピンチで寄る・引く）　<b>ジャンプ</b> Space（空中でもう一回＝大ジャンプ）　<b>ステップ</b> Shift　<b>エイム補助</b>：離れた相手をカメラが少し追う（上のボタン）<br>
       <b>近い間合いはじゃんけん</b>：<b>斬る</b> 左クリック／J ＞ <b>消す</b> F ＞ <b>受け</b> 右クリック／L（押している間）＞ 斬る<br>
       読み勝ちすると相手が「くずれ」る → クリックで<b>追い斬り</b>、F で<b>決め</b>（2マス）<br>
       <b>チョーク</b>：10マスまで、2.8秒で1マス。ステップ・大ジャンプ 1／砲・シールド・とげ山 2／いなずま 3／バツ斬り 4<br>
@@ -78,6 +78,7 @@
     <div class="sub">メニュー</div>
     <div class="how" id="menuNote">ゲームは止まってるで</div>
     <div class="btns"><button id="resumeBtn">つづける</button><button id="quitBtn">やめてタイトルへ</button></div>
+    <div class="btns"><button class="optBtn aimBtn" role="switch">エイム補助：ON</button></div>
     <div class="btns"><button class="logBtn">ログをコピー</button></div>
   </div>
   <div class="overlay" id="logScreen" hidden style="z-index:5">
@@ -409,7 +410,7 @@ const regenMul = () => online ? 1 : overtime || roundClock <= BAL.x3Sec ? 3 : ro
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
-const GAME_VERSION = '0.14d-3d';  // v0.14d：タイトルでルールを選べる（v0.14ルール／クラシック v0.12）。v0.14c までの中身は v0.14ルールで動く
+const GAME_VERSION = '0.14e-3d';  // v0.14e：エイム補助（離れた相手をカメラが少し追う）。 v0.14d：タイトルでルールを選べる（v0.14ルール／クラシック v0.12）。v0.14c までの中身は v0.14ルールで動く
 let matchT0 = 0;
 const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
 // 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
@@ -665,7 +666,7 @@ addEventListener('wheel', e => {
   if (T) T.input.wheelCam = (T.input.wheelCam || 0) + 1;
 }, { passive: false });
 function addStrokePt(p) { const l = stroke.pts[stroke.pts.length - 1]; if (Math.hypot(p.x - l.x, p.y - l.y) > 3) { p.ms = performance.now(); stroke.pts.push(p); } }
-function rotateCam(dx, dy) { dx = clamp(dx, -0.5, 0.5); dy = clamp(dy, -0.4, 0.4); camYaw -= dx; camPitch = clamp(camPitch + dy, -0.05, 0.95); }
+function rotateCam(dx, dy) { dx = clamp(dx, -0.5, 0.5); dy = clamp(dy, -0.4, 0.4); if (Math.abs(dx) > 0.002) lastManualCam = performance.now(); camYaw -= dx; camPitch = clamp(camPitch + dy, -0.05, 0.95); }
 
 // ---- ジェスチャー認識（画面の大きさに合わせて正規化） ----
 function recognize(raw) {
@@ -1537,11 +1538,49 @@ function endMatch() {
 
 // ================= カメラ・描画 =================
 const camTarget = new THREE.Vector3(-8, 1.4, 0);
+// ---- エイム補助（v0.14e）：ロックオンではなく「画面に入れておく」程度の手伝い ----
+// ① 追う：照準の近くにいる相手が照準から離れる向きに動いたら、その動きの一部（follow）だけカメラもついていく
+// ② 戻す：相手が画面の端（keep より外）や画面の外に出たら、keep の線までゆっくり回して戻す（速さは maxSpd まで）
+// 近い間合い（near より近い）は何もしない（斬る・消すは自動で相手を向くため）。near〜far で少しずつ効きはじめる。
+// 自分でカメラを動かしている間は止め、手を止めて quiet 秒たってから fade 秒かけて戻る（プレイヤーの操作とけんかしない）。左右だけで、上下は動かさない。
+const AIM = { near: 4.5, far: 8, follow: 0.5, keep: 0.55, pull: 2.5, maxSpd: 1.6, quiet: 0.35, fade: 0.6 };
+let aimAssist = (() => { try { return localStorage.getItem('chalkduel-aim') !== 'off'; } catch (e) { return true; } })();
+let lastManualCam = -1e9, aimPrevBearing = null;
+const wrapA = a => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+function aimAssistStep(dt) {
+  const [p, o] = fighters;
+  if (!aimAssist || !p || !o || state !== 'play' || paused || stroke || p.ko || o.ko) { aimPrevBearing = null; return; }
+  const d = Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z);
+  const bearingP = Math.atan2(o.pos.x - p.pos.x, o.pos.z - p.pos.z);  // 自分から見た相手の向き（カメラを回しても変わらない）
+  const dB = aimPrevBearing === null ? 0 : wrapA(bearingP - aimPrevBearing); aimPrevBearing = bearingP;
+  const near = clamp((d - AIM.near) / (AIM.far - AIM.near), 0, 1), dist = near * near * (3 - 2 * near);
+  const since = (performance.now() - lastManualCam) / 1000, hands = clamp((since - AIM.quiet) / AIM.fade, 0, 1);
+  const w = dist * hands; if (w <= 0) return;
+  // カメラの位置から見た相手の向きと、カメラの向きのずれ（画面の左右の位置）
+  const fx = Math.sin(camYaw), fz = Math.cos(camYaw), cp = Math.cos(camPitch);
+  const cx = camTarget.x - fx * camDist * cp, cz = camTarget.z - fz * camDist * cp;
+  const err = wrapA(Math.atan2(o.pos.x - cx, o.pos.z - cz) - camYaw);
+  const halfH = Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect), u = Math.abs(err) / halfH;  // u=1 が画面の端
+  let turn = 0;
+  if (u < AIM.keep && dB * err > 0) turn += clamp(dB, -0.05, 0.05) * AIM.follow;  // ①
+  if (u > AIM.keep) turn += Math.sign(err) * Math.min(AIM.maxSpd, (Math.abs(err) - AIM.keep * halfH) * AIM.pull) * dt;  // ②
+  turn *= w; camYaw += turn;
+  if (T && Math.abs(turn) > 1e-4) T.input.aimAssist = (T.input.aimAssist || 0) + 1;
+}
+function setAimAssist(on, save = true) {
+  aimAssist = on; aimPrevBearing = null;
+  if (save) { try { localStorage.setItem('chalkduel-aim', on ? 'on' : 'off'); } catch (e) {} }
+  document.querySelectorAll('.aimBtn').forEach(b => { b.setAttribute('aria-checked', String(on)); b.textContent = 'エイム補助：' + (on ? 'ON' : 'OFF'); });
+  if (save) L('aim_assist', { on });
+}
+document.querySelectorAll('.aimBtn').forEach(b => b.addEventListener('click', () => setAimAssist(!aimAssist)));
+setAimAssist(aimAssist, false);
 function updateCamera(dt) {
   const p = fighters[0]; if (!p) { // タイトル画面：ゆっくり回る
     const t = performance.now() / 6000; camera.position.set(Math.cos(t) * 18, 8, Math.sin(t) * 18); camera.lookAt(0, 0, 0); return;
   }
   camTarget.lerp(new THREE.Vector3(p.pos.x, p.pos.y * 0.6 + 1.4, p.pos.z), Math.min(1, dt * 10));
+  aimAssistStep(dt);
   const fx = Math.sin(camYaw), fz = Math.cos(camYaw), cp = Math.cos(camPitch), sp = Math.sin(camPitch);
   camera.position.set(camTarget.x - fx * camDist * cp, camTarget.y + camDist * sp + 0.6, camTarget.z - fz * camDist * cp);
   if (shake > 0) camera.position.add(new THREE.Vector3(rand(-shake, shake), rand(-shake, shake), rand(-shake, shake)));
@@ -1758,7 +1797,7 @@ function logFrame(raw) {
     snapAcc = 0;
     const [p, c] = fighters, sc = c.pos.clone().setY(c.pos.y + 1.2).project(camera), inp = PL.takeInput();
     L('snap', { p: fSnap(p), c: fSnap(c), dist: r2(dist2(p.pos, c.pos)), cpuOnScreen: sc.z < 1 && Math.abs(sc.x) <= 1 && Math.abs(sc.y) <= 1,
-      cam: { yaw: r2(camYaw), pitch: r2(camPitch), dist: r2(camDist) }, timeScale: r2(timeScale), hitStop: hitStop > 0, roundOver, paused, online, pingMs: online ? Math.round(ping.last) : null, roundTimer: r2(Math.max(0, roundTimer)),
+      cam: { yaw: r2(camYaw), pitch: r2(camPitch), dist: r2(camDist), aim: aimAssist }, timeScale: r2(timeScale), hitStop: hitStop > 0, roundOver, paused, online, pingMs: online ? Math.round(ping.last) : null, roundTimer: r2(Math.max(0, roundTimer)),
       input: { move: lastPInp ? [r2(lastPInp.mx), r2(lastPInp.mz)] : null, held: inp.held, mouse: inp.mouse, wheel: inp.wheel, locked: isLocked(), touches: touchIds.size, twoFinger: !!cam2, drawing: !!stroke, drawMode, cmdTable: showCmd },
       fx: { bullets: bullets.length, bolts: bolts.length, particles: particles.length },
       frame: { n: fr.n, avgMs: r1(fr.sum / fr.n), maxMs: r1(fr.max), slow: fr.slow } });
@@ -1788,7 +1827,7 @@ function loop(now) {
 }
 requestAnimationFrame(loop);
 let testCpu = null;  // テスト用：CPU の入力を差しかえる（__game.cpu = (f, o, dt) => ({...})）
-window.__game = { set cpu(fn) { testCpu = fn; }, get rps() { return rpsMsg; }, get round() { return { clock: roundClock, overtime, lastRoundLoser }; }, set clock(v) { roundClock = v; }, get playlog() { return PL; }, get state() { return state; }, get fighters() { return fighters; }, get score() { return score; }, recognize, startMatch, cast: (type, id = 0) => cast(fighters[id], type), get fx() { return { waves: waves.length, spikes: spikes.length, bolts: bolts.length }; }, get cam() { return { camYaw, camPitch }; } };
+window.__game = { set cpu(fn) { testCpu = fn; }, get rps() { return rpsMsg; }, get round() { return { clock: roundClock, overtime, lastRoundLoser }; }, set clock(v) { roundClock = v; }, get playlog() { return PL; }, get state() { return state; }, get fighters() { return fighters; }, get score() { return score; }, recognize, startMatch, cast: (type, id = 0) => cast(fighters[id], type), get fx() { return { waves: waves.length, spikes: spikes.length, bolts: bolts.length }; }, get cam() { return { camYaw, camPitch }; }, set camYaw(v) { camYaw = v; }, get aimAssist() { return aimAssist; }, set aimAssist(v) { setAimAssist(!!v, false); } };
 })();
 </script>
 </body>

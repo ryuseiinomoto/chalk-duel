@@ -160,6 +160,19 @@ main 側のログ（localStorage の最新30試合・「ログをコピー」ボ
 
 `round_end` に `overtime` と `overflowSec`、`koBy` に `time`（時間切れ）や `sudden-<種類>`（延長で先に当てた）が入る。チョークは 0〜10 なので、ログの `ki` は小数2桁で残す。
 
+### 5.5e 近い間合いのじゃんけん（v0.14c〜、ブランチ2）
+
+| type | 中身 |
+| --- | --- |
+| `act` | 近い間合いの手。`k`：`slash`（斬る）／`guard`（受け）／`erase`（消す）／`chase`（追い斬り）／`finisher`（決め）。`ph`：`start`／`hit`／`whiff`（空ぶり）／`cancel`（消すの取り消し）／`release`（受けを離した。`ms` と `early`＝はじきの0.2秒以内か）／`break`（受けが割れた）。`stage`（斬るの段）、`dist`、`oppAct`（そのときの相手の手）、消すは `res`（`grab`／`break`／`breakShield`／`whiff`／`dodged-step`／`dodged-jump`） |
+| `rps` | 読み勝ち・あいこ。`win`／`lose`（あいこは null）、`rule`：`parry`（はじき）／`break`・`breakShield`（くずし）／`interrupt`・`crushDraw`（つぶし）／`jump`（見切り）／`punish`（すき刺し）／`land`・`landShield`（大ジャンプのくずし）／`clash`（カキン）。`dmg`、`gain`（勝った側が得たマス。1ラウンド4マスまで）、`dist`、両者の `ki` |
+
+- `pips` の `what` に `guardHold`（受けを押し続けて減った）・`guardChip`（受けで砲を受けて削られた）・`finisher`、`op` に `gain`（読み勝ちで+0.5）が増えた。
+- `damage` の `kind` に `rps`・`chase`・`finisher`・`erase`、受けで砲を受けたときは `guarded: true`。`damage_blocked` の `reason` に `guard`。
+- `ai` に `oppAct` と、`act` の `erase`・`guard`。CPU のタグに `finisher`／`chase`／`see-erase`／`punish`／`erase-guard`／`close-slash`／`close-guard`／`close-erase`。
+- ラウンドの集計（`player`・`cpu`）に `guards`・`erases`・`rpsWins`・`rpsLosses`・`rpsBy`（ルールごとの回数）・`closeHits`。`snap` の各人に `act`・`lag`・`kuzure`・`chase`。
+- 入力の数（`T.input`）に `guardKey`・`guardMouse`・`guardBtn`・`eraseKey`・`eraseBtn`。`stroke` の `src` から `right-drag` はなくなった（右クリックは受け）。
+
 ### 5.6 状態のスナップショット（`snap`、試合中のみ。ログサーバーでは0.1秒おき、それ以外は0.5秒おき）
 
 | 中身 |

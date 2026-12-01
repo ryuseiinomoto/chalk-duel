@@ -55,7 +55,7 @@
       <button data-d="0">やさしい</button><button data-d="1">ふつう</button><button data-d="2">つよい</button>
     </div>
     <div class="btns" id="skinRow" hidden>
-      <span class="skinLabel">スキン</span><button data-skin="chalk">チョーク</button><button data-skin="neko">ねこ耳パーカー</button>
+      <span class="skinLabel">スキン</span><button data-skin="chalk">チョーク</button><button data-skin="neko">ねこ耳パーカー</button><button data-skin="sumi">墨（笠の浪人）</button>
     </div>
     <div class="btns" id="onlineRow">
       <button id="hostBtn">友達と対戦：部屋を作る</button>
@@ -204,10 +204,59 @@ wall.position.y = 7; scene.add(wall);
 // スキン（見た目）。最初は全員チョーク人形。タイトル画面で選んだスキンは自分のキャラだけに付く（ネット対戦では相手にも見える）
 const AV = window.ChalkAvatar || null;
 if (AV) AV.init({ scene, renderer, camera });
-const SKINS = AV ? ['chalk', 'neko'] : ['chalk'];
+const SKINS = AV ? ['chalk', 'neko', 'sumi'] : ['chalk', 'sumi'];
 let mySkin = 'chalk';
 try { const s = localStorage.getItem('chalkduel-skin'); if (SKINS.includes(s)) mySkin = s; } catch (e) {}
-function applySkin(f, skin) { f.skin = SKINS.includes(skin) ? skin : 'chalk'; if (AV) AV.setSkin(f.id, f.m, f.skin === 'neko'); }
+function applySkin(f, skin) {
+  f.skin = SKINS.includes(skin) ? skin : 'chalk'; if (AV) AV.setSkin(f.id, f.m, f.skin === 'neko');
+  // 墨（笠の浪人）：チョーク人形の体と大きなチョークを隠して、墨の体と刀を出す（見た目だけ。動き・当たり・技は同じ）
+  const m = f.m, ink = f.skin === 'sumi';
+  m.ink.visible = ink; m.katana.visible = ink; m.stick.visible = !ink; m.shadow.material.opacity = ink ? 0.4 : 0.3;
+  for (const o of m.fig) o.visible = !ink && !m.avatar;
+}
+// ---- スキン「墨」：浅く前後に長い墨色の笠・墨色の羽織と袴・帯はプレイヤーの色・刀 ----
+const C_INK = 0x1d1d24, C_INK_SOFT = 0x2c2c36, C_SHU = 0xd8432e;
+// 墨の体は黒板の上で沈むので、ふち線をチョークの白にする（チョーク人形と逆）
+const OUTLINE_CHALK = new THREE.MeshBasicMaterial({ color: C.chalk, side: THREE.BackSide });
+function inkLine(mesh, s = 1.08) { const o = new THREE.Mesh(mesh.geometry, OUTLINE_CHALK); o.scale.setScalar(s); mesh.add(o); return mesh; }
+function inkSealTex(ch) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128; const c = cv.getContext('2d');
+  c.fillStyle = '#d8432e'; c.beginPath(); if (c.roundRect) c.roundRect(8, 8, 112, 112, 18); else c.rect(8, 8, 112, 112); c.fill();
+  c.fillStyle = '#f4f1e6'; c.font = 'bold 72px "Hiragino Mincho ProN","Yu Mincho",serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(ch, 64, 68);
+  return new THREE.CanvasTexture(cv);
+}
+// 体（g に足す。はじめは隠しておく）と刀（pivot に足す）を作る
+function makeInkParts(color, g, pivot) {
+  const ink = new THREE.Group(); ink.visible = false; g.add(ink);
+  const inkM = toon(C_INK), inkSoft = toon(C_INK_SOFT), mine = toon(color), skin = toon(0xf2e6d0), shu = toon(C_SHU), black = new THREE.MeshBasicMaterial({ color: 0x111111 });
+  const hakama = inkLine(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, 0.85, 14), inkM)); hakama.position.y = 0.45; ink.add(hakama);
+  const body = inkLine(new THREE.Mesh(new THREE.CapsuleGeometry(0.46, 0.45, 6, 14), inkSoft)); body.position.y = 1.15; ink.add(body);
+  for (const sx of [-1, 1]) { const col = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.55, 0.05), skin); col.position.set(sx * 0.13, 0.18, 0.43); col.rotation.z = sx * 0.45; body.add(col); }  // えり（白い V）
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.42), new THREE.MeshBasicMaterial({ map: inkSealTex('墨'), transparent: true })); back.position.set(0, 0.05, -0.47); back.rotation.y = Math.PI; body.add(back);
+  const obi = withOutline(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.2, 18), mine)); obi.position.y = 0.92; ink.add(obi);
+  for (const [x, len, rz] of [[0.12, 0.7, 0.15], [-0.08, 0.55, -0.1]]) {
+    const tail = withOutline(new THREE.Mesh(new THREE.BoxGeometry(0.16, len, 0.05), mine)); tail.position.set(x, 0.92 - len / 2, -0.52); tail.rotation.z = rz; tail.rotation.x = -0.25; ink.add(tail);
+  }
+  const head = withOutline(new THREE.Mesh(new THREE.SphereGeometry(0.4, 18, 14), skin)); head.position.y = 1.9; ink.add(head);
+  for (const sx of [-0.15, 0.15]) { const e = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.035, 0.03), black); e.position.set(sx, -0.02, 0.38); e.rotation.z = sx > 0 ? 0.12 : -0.12; head.add(e); }
+  const knot = inkLine(new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), inkM)); knot.position.set(0, 0.1, -0.38); head.add(knot);
+  // 笠：浅く平たく、前後に長い（上から見ると長細い楕円）
+  const kasa = toon(0x2b2622), kasaIn = toon(0x4a3a2c), kasaLine = toon(0x6b5a48);
+  const hat = new THREE.Group(); hat.position.y = 2.22; hat.scale.set(0.95, 1, 1.4); hat.rotation.x = 0.08; ink.add(hat);
+  const brim = inkLine(new THREE.Mesh(new THREE.ConeGeometry(1.0, 0.2, 32, 1, true), kasa), 1.04); brim.material.side = THREE.DoubleSide; hat.add(brim);
+  const under = new THREE.Mesh(new THREE.ConeGeometry(0.97, 0.18, 32, 1, true), kasaIn); under.material.side = THREE.BackSide; under.position.y = -0.015; hat.add(under);
+  for (const r of [0.35, 0.62, 0.88]) { const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.012, 4, 40), kasaLine); ring.rotation.x = Math.PI / 2; ring.position.y = 0.105 - r * 0.2; hat.add(ring); }
+  for (const sz of [-1, 1]) { const lip = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 6), kasa); lip.scale.set(2.2, 0.18, 0.6); lip.position.set(0, -0.11, sz * 0.92); hat.add(lip); }
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.12, 0.06, 12), kasa); top.position.y = 0.12; hat.add(top);
+  for (const sx of [-1, 1]) { const tie = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.42, 0.03), shu); tie.position.set(sx * 0.3, -0.3, 0.06); tie.rotation.z = sx * 0.35; tie.scale.z = 1 / 1.4; hat.add(tie); }
+  const saya = inkLine(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.1, 8), shu), 1.2); saya.position.set(-0.52, 0.85, 0.05); saya.rotation.x = Math.PI / 2 - 0.35; saya.rotation.z = 0.15; ink.add(saya);
+  // 刀（チョークと同じ pivot に持つので、振る動きはそのまま）
+  const katana = new THREE.Group(); katana.visible = false; pivot.add(katana);
+  const tsuka = withOutline(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.36, 8), inkSoft), 1.25); tsuka.rotation.x = Math.PI / 2; tsuka.position.z = 0.1; katana.add(tsuka);
+  const tsuba = withOutline(new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.04, 14), mine), 1.15); tsuba.rotation.x = Math.PI / 2; tsuba.position.z = 0.3; katana.add(tsuba);
+  const blade = withOutline(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 1.45), toon(0xdfe6ea)), 1.12); blade.position.set(0, 0.04, 1.03); blade.rotation.x = -0.08; katana.add(blade);
+  return { ink, inkBody: body, inkMat: inkSoft, katana };
+}
 function makeFighterMesh(color) {
   const g = new THREE.Group();
   const white = toon(C.chalk), mine = toon(color), black = new THREE.MeshBasicMaterial({ color: 0x111111 });
@@ -231,7 +280,7 @@ function makeFighterMesh(color) {
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.6, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3 }));
   shadow.rotation.x = -Math.PI / 2;
   scene.add(g); scene.add(shadow);
-  return { g, body, head, pivot, shield, ring, shadow, mats: [white], fig, avatar: null };
+  return Object.assign({ g, body, head, pivot, stick, shield, ring, shadow, mats: [white], fig, avatar: null }, makeInkParts(color, g, pivot));
 }
 function makeFighter(id) {
   const color = id ? C.p2 : C.p1;
@@ -799,7 +848,7 @@ function updateFighter(f, inp, dt) {
 function syncMesh(f, now) {
   const m = f.m; m.g.position.copy(f.pos); m.g.rotation.y = f.yaw;
   const moving = Math.hypot(f.vel.x, f.vel.z) > 1 && f.onGround;
-  m.body.position.y = 0.95 + (moving ? Math.abs(Math.sin(f.walk)) * 0.12 : 0);
+  m.body.position.y = 0.95 + (moving ? Math.abs(Math.sin(f.walk)) * 0.12 : 0); m.inkBody.position.y = 1.15 + (moving ? Math.abs(Math.sin(f.walk)) * 0.12 : 0);
   m.g.rotation.z = moving ? Math.sin(f.walk) * 0.06 : 0;
   m.g.rotation.x = f.ko ? -1.3 : (f.charging ? 0.15 : 0);
   // 振りのアニメ
@@ -809,6 +858,7 @@ function syncMesh(f, now) {
   m.ring.visible = f.charging; if (f.charging) m.ring.scale.setScalar(1 + 0.15 * Math.sin(now / 50));
   m.g.visible = !(f.inv > 0 && Math.floor(f.inv * 15) % 2) && !(lobby && f.id === 1); m.shadow.visible = !(lobby && f.id === 1);
   m.mats[0].color.setHex(f.flash > 0 ? 0xffffff : C.chalk); m.mats[0].emissive && m.mats[0].emissive.setHex(f.flash > 0 ? 0x666666 : 0);
+  m.inkMat.color.setHex(f.flash > 0 ? 0xffffff : C_INK_SOFT);  // 墨のスキンも当たると白く光る
   m.shadow.position.set(f.pos.x, 0.02, f.pos.z); m.shadow.scale.setScalar(Math.max(0.4, 1 - f.pos.y * 0.08));
   if (m.avatar) { m.g.rotation.z = 0; m.avatar.sync(f, now); }
 }
@@ -1234,6 +1284,7 @@ function drawTouch(s) {
 // スキン選択（選んだら覚えておく。3Dキャラは選んだときに読み込みはじめる）
 if (SKINS.length > 1) {
   const row = document.getElementById('skinRow'); row.hidden = false;
+  row.querySelectorAll('button').forEach(b => { b.hidden = !SKINS.includes(b.dataset.skin); });  // 3Dキャラが読めないときは「ねこ耳パーカー」を出さない
   const show = () => row.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.skin === mySkin));
   row.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
     mySkin = b.dataset.skin; try { localStorage.setItem('chalkduel-skin', mySkin); } catch (e) {}

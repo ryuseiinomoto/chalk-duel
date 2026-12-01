@@ -78,6 +78,7 @@
   </div>
 </div>
 <script src="vendor/three.min.js"></script>
+<script src="vendor/avatar.bundle.js"></script>
 <script src="vendor/peerjs.min.js"></script>
 <script src="playlog.js"></script>
 <script>
@@ -174,6 +175,9 @@ const wall = new THREE.Mesh(new THREE.CylinderGeometry(48, 48, 18, 48, 1, true),
 wall.position.y = 7; scene.add(wall);
 
 // ================= キャラクター =================
+// 3Dキャラ（VRM）。読み込めたらチョーク人形と入れ替わる。?chara=chalk を付けると元のチョーク人形のまま
+const AV = window.ChalkAvatar && !/[?&]chara=chalk\b/.test(location.search) ? window.ChalkAvatar : null;
+if (AV) AV.init({ scene, renderer, camera });
 function makeFighterMesh(color) {
   const g = new THREE.Group();
   const white = toon(C.chalk), mine = toon(color), black = new THREE.MeshBasicMaterial({ color: 0x111111 });
@@ -182,6 +186,7 @@ function makeFighterMesh(color) {
   for (const sx of [-0.16, 0.16]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), black); e.position.set(sx, 2.0, 0.41); e.scale.z = 0.5; g.add(e); }
   const scarf = withOutline(new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.12, 8, 18), mine)); scarf.position.y = 1.55; scarf.rotation.x = Math.PI / 2; g.add(scarf);
   const tail = withOutline(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.07, 0.75), mine)); tail.position.set(0.15, 1.5, -0.55); g.add(tail);
+  const fig = g.children.slice();  // チョーク人形の体（3Dキャラに入れ替わったら隠す）
   // 武器：大きなチョーク
   const pivot = new THREE.Group(); pivot.position.set(0.55, 1.25, 0.05); g.add(pivot);
   const stick = withOutline(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 1.6, 10), mine), 1.15);
@@ -196,11 +201,11 @@ function makeFighterMesh(color) {
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.6, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3 }));
   shadow.rotation.x = -Math.PI / 2;
   scene.add(g); scene.add(shadow);
-  return { g, body, head, pivot, shield, ring, shadow, mats: [white] };
+  return { g, body, head, pivot, shield, ring, shadow, mats: [white], fig, avatar: null };
 }
 function makeFighter(id) {
   const color = id ? C.p2 : C.p1;
-  return { id, color, css: id ? CSS.p2 : CSS.p1, m: makeFighterMesh(color),
+  return { id, color, css: id ? CSS.p2 : CSS.p1, m: AV ? AV.attach(id, makeFighterMesh(color)) : makeFighterMesh(color),
     pos: new THREE.Vector3(id ? 8 : -8, 0, 0), vel: new THREE.Vector3(), yaw: id ? -Math.PI / 2 : Math.PI / 2,
     hp: MAX_HP, ki: 50, onGround: true, usedBig: false, bigJump: false,
     atkCd: 0, combo: 0, comboT: 0, swing: 0, dashT: 0, dashCd: 0, stun: 0, inv: 1.2, shield: 0, flash: 0, airCd: 0,
@@ -725,6 +730,7 @@ function syncMesh(f, now) {
   m.g.visible = !(f.inv > 0 && Math.floor(f.inv * 15) % 2);
   m.mats[0].color.setHex(f.flash > 0 ? 0xffffff : C.chalk); m.mats[0].emissive && m.mats[0].emissive.setHex(f.flash > 0 ? 0x666666 : 0);
   m.shadow.position.set(f.pos.x, 0.02, f.pos.z); m.shadow.scale.setScalar(Math.max(0.4, 1 - f.pos.y * 0.08));
+  if (m.avatar) { m.g.rotation.z = 0; m.avatar.sync(f, now); }
 }
 function update(rawDt) {
   for (let i = particles.length - 1; i >= 0; i--) {

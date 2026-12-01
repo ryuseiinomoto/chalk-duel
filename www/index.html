@@ -61,6 +61,7 @@
       <button id="joinBtn">部屋に入る</button>
     </div>
     <div class="how" id="netStatus"></div>
+    <div class="how" id="verNote" style="opacity:0.5;font-size:11px"></div>
     <div class="btns"><button class="logBtn">ログをコピー</button></div>
   </div>
   <button id="menuBtn" hidden aria-label="メニュー">≡ メニュー（Esc）</button>
@@ -345,7 +346,7 @@ let online = false, net = null, netTick = 0, lastHeard = 0;
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
-const GAME_VERSION = '0.12.2-3d';
+const GAME_VERSION = '0.12.3-3d';
 let matchT0 = 0;
 const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
 // 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
@@ -405,7 +406,31 @@ addEventListener('error', e => { if (T && T.errors.length < 10) { const src = e.
   T.errors.push((String(e.message) + src).slice(0, 200)); L('error', { msg: String(e.message).slice(0, 200), file: e.filename || null, line: e.lineno || null, round: roundNo }); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && T && !T.finished && state === 'play') { T.result = 'left-midway'; L('left_midway', { round: roundNo, score: score.slice() }); saveLog(false); } });
 
+// ---- 待合：部屋を作ったら、すぐマップに入って友達を待つ（待ってる間は自由に動ける） ----
+let lobby = false, lobbyCode = '';
+function clearShots() {
+  for (const b of bullets) scene.remove(b.m); bullets = [];
+  for (const b of bolts) { scene.remove(b.ring); if (b.line) scene.remove(b.line); } bolts = [];
+}
+function startLobby(code) {
+  lobby = true; lobbyCode = String(code); online = false; score = [0, 0]; T = null; RS = null; resetFloor();
+  if (!fighters.length) fighters = [makeFighter(0), makeFighter(1)];
+  applySkin(fighters[0], mySkin);
+  placeFighter(fighters[0], -8); placeFighter(fighters[1], 8); fighters[1].pos.set(0, -200, 0); fighters[1].netT = null;  // 相手はまだおらん
+  clearShots(); roundOver = false; roundTimer = 0; roundMsg = ''; camYaw = Math.PI / 2; stroke = null; timeScale = 1; state = 'play';
+  document.getElementById('titleScreen').hidden = true; document.getElementById('resultScreen').hidden = true;
+  paused = false; menuBtn.hidden = false; document.getElementById('menuScreen').hidden = true;
+  L('screen', { screen: 'lobby', code: lobbyCode }); audio(); try { glCanvas.focus(); } catch (e) {}
+}
+function leaveLobby() {
+  if (!lobby) return; lobby = false; state = 'title'; paused = false;
+  document.getElementById('menuScreen').hidden = true; menuBtn.hidden = true; try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {}
+  document.getElementById('titleScreen').hidden = false; L('screen', { screen: 'title' });
+  if (curPeer) { try { curPeer.destroy(); } catch (e) {} } curPeer = null; hostCode = null;
+  if (localRoom) { try { localRoom.close(); } catch (e) {} localRoom = null; }
+}
 function startMatch(d, isOnline) {
+  lobby = false;
   online = !!isOnline && !!net; difficulty = d; score = [0, 0]; roundNo = 0; lastHeard = performance.now(); resetFloor(); telemetryStart();
   L('match_start', { difficulty: T.difficulty, matchId: T.matchId, online, role: online ? (net.host ? 'host' : 'guest') : null }); L('screen', { screen: 'play' });
   if (!fighters.length) fighters = [makeFighter(0), makeFighter(1)];
@@ -418,8 +443,7 @@ function startMatch(d, isOnline) {
 function startRound() {
   const side = online && !net.host ? 8 : -8;
   placeFighter(fighters[0], side); placeFighter(fighters[1], -side); fighters[1].netT = null;
-  for (const b of bullets) scene.remove(b.m); bullets = [];
-  for (const b of bolts) { scene.remove(b.ring); if (b.line) scene.remove(b.line); } bolts = [];
+  clearShots();
   roundOver = false; roundMsg = 'ラウンド ' + (score[0] + score[1] + 1); roundTimer = 1.3; camYaw = side < 0 ? Math.PI / 2 : -Math.PI / 2; stroke = null;
   roundStatsStart(); roundNo++;
   L('round_start', { round: roundNo, score: score.slice() });
@@ -605,6 +629,7 @@ function cast(f, type) {
   dust(f.pos.clone().setY(1), f.color, 14, 7);
 }
 function damage(t, src, dmg, kb, kind) {
+  if (lobby) return false;
   if (online && t.id === 1) return false;  // オンラインでは、当たったかどうかは受けた側が決める
   if (t.ko || roundOver) return false;
   if (t.inv > 0 || t.dashT > 0) { L('damage_blocked', { from: src ? who(src) : null, to: who(t), dmg, kind, reason: t.dashT > 0 ? 'dash' : 'invincible' }); return false; }
@@ -775,7 +800,7 @@ function syncMesh(f, now) {
   else { m.pivot.rotation.y = 0.5; m.pivot.rotation.x = -0.4; }
   m.shield.visible = f.shield > 0; if (f.shield > 0) { m.shield.rotation.y += 0.08; m.shield.material.opacity = 0.5 + 0.35 * Math.sin(now / 60); }
   m.ring.visible = f.charging; if (f.charging) m.ring.scale.setScalar(1 + 0.15 * Math.sin(now / 50));
-  m.g.visible = !(f.inv > 0 && Math.floor(f.inv * 15) % 2);
+  m.g.visible = !(f.inv > 0 && Math.floor(f.inv * 15) % 2) && !(lobby && f.id === 1); m.shadow.visible = !(lobby && f.id === 1);
   m.mats[0].color.setHex(f.flash > 0 ? 0xffffff : C.chalk); m.mats[0].emissive && m.mats[0].emissive.setHex(f.flash > 0 ? 0x666666 : 0);
   m.shadow.position.set(f.pos.x, 0.02, f.pos.z); m.shadow.scale.setScalar(Math.max(0.4, 1 - f.pos.y * 0.08));
   if (m.avatar) { m.g.rotation.z = 0; m.avatar.sync(f, now); }
@@ -805,7 +830,7 @@ function update(rawDt) {
     ping.timer -= rawDt; if (ping.timer <= 0) { ping.timer = 2; netSend({ t: 'ping', ts: performance.now() }); }
     if (netTick <= 0) { netTick = 0.05; netSend({ t: 's', p: p.pos.toArray(), v: p.vel.toArray(), yaw: p.yaw, hp: p.hp, ki: p.ki, sh: p.shield, inv: p.inv, ch: p.charging, g: p.onGround, sk: mySkin }); }
     if (performance.now() - lastHeard > 6000) { netLost('相手との接続が切れたで'); return; }
-  } else updateFighter(c, roundOver || roundTimer > 0 ? { mx: 0, mz: 0 } : cpuInput(c, p, dt), dt);
+  } else if (!lobby) updateFighter(c, roundOver || roundTimer > 0 ? { mx: 0, mz: 0 } : cpuInput(c, p, dt), dt);
   for (const b of bullets) {
     b.m.position.addScaledVector(b.v, dt); b.life -= dt;
     if (Math.random() < 0.5) dust(b.m.position.clone(), fighters[b.owner].color, 1, 0.5, 0.5);
@@ -913,10 +938,11 @@ function netReady(tr) {
 }
 // 今ひらいている部屋（つなぎ口）。新しく部屋を作る／入るときは、前のを必ず閉じる。
 // 閉じへんと、自分で作った部屋に自分で入れてしまって、自分の分身と対戦になる
-let curPeer = null, hostCode = null;
+let curPeer = null, hostCode = null, localRoom = null;
 function openRoom(code, host) {
   if (net) { try { net.close(); } catch (e) {} net = null; }
   if (curPeer) { try { curPeer.destroy(); } catch (e) {} curPeer = null; }
+  if (localRoom) { try { localRoom.close(); } catch (e) {} localRoom = null; }
   hostCode = host ? code : null;
   if (new URLSearchParams(location.search).get('local')) {  // テスト用：同じブラウザの別タブ同士でつなぐ
     const ch = new BroadcastChannel('chalkduel-' + code); let done = false, timer = null;
@@ -926,7 +952,7 @@ function openRoom(code, host) {
       if (d && d.t === 'welcome') { if (!host && !done) { done = true; clearInterval(timer); netReady(tr); } return; }
       onNet(d); };
     if (!host) timer = setInterval(() => ch.postMessage({ t: 'hello' }), 300);
-    setStatus(host ? `部屋コード ${code}　相手が入るのを待ってるで…` : '部屋をさがしてる…'); return;
+    localRoom = tr; setStatus(host ? `部屋コード ${code}　相手が入るのを待ってるで…` : '部屋をさがしてる…'); if (host) startLobby(code); return;
   }
   if (typeof Peer === 'undefined') { setStatus('ネット対戦はこのページでは使われへん。公開URL版で遊んでな'); return; }
   const id = 'chalkduel-v1-' + code, peer = host ? new Peer(id) : new Peer();
@@ -936,10 +962,10 @@ function openRoom(code, host) {
     c.on('data', m => { if (live()) onNet(m); }); c.on('close', () => { if (live()) netLost('相手との接続が切れたで'); }); c.on('error', () => { if (live()) netLost('通信エラーが起きたで'); });
   };
   setStatus(host ? '部屋を作ってる…' : '部屋をさがしてる…');
-  peer.on('open', () => { if (!live()) return; if (host) setStatus(`部屋コード ${code}　これを友達に伝えてな。入ってくるのを待ってるで…`); else wire(peer.connect(id, { reliable: true })); });
+  peer.on('open', () => { if (!live()) return; if (host) setStatus(`部屋コード ${code}　これを友達に伝えてな。入ってくるのを待ってるで…`); if (host) startLobby(code); else wire(peer.connect(id, { reliable: true })); });
   if (host) peer.on('connection', c => { if (net || !live()) { c.close(); return; } wire(c); });
   peer.on('disconnected', () => { if (live()) netEvent('signal-disconnected'); });
-  peer.on('error', e => { if (!live()) return; const t = e && e.type; netEvent('peer-error', { type: t });
+  peer.on('error', e => { if (!live()) return; const t = e && e.type; netEvent('peer-error', { type: t }); if (lobby && t !== 'peer-unavailable') leaveLobby();  // 待合の途中で部屋がこわれたらタイトルに戻す
     setStatus(t === 'unavailable-id' ? 'その部屋コードは使われてる。もう一回押してな' : t === 'peer-unavailable' ? 'その部屋が見つからへん。コードを確かめてな' : 'つながらへんかった（' + (t || 'エラー') + '）'); });
 }
 document.getElementById('hostBtn').addEventListener('click', () => { audio(); openRoom(String(Math.floor(1000 + Math.random() * 9000)), true); });
@@ -963,6 +989,7 @@ function quitMatch() {
   L('menu', { a: 'quit', online, round: roundNo, score: score.slice() });
   if (T && !T.finished) { T.result = 'quit'; saveLog(false); }
   paused = false; menuScreen.hidden = true;
+  if (lobby) { leaveLobby(); setStatus(''); return; }
   if (net) { netSend({ t: 'bye' }); netLost(''); }
   online = false; state = 'title'; menuBtn.hidden = true; document.getElementById('titleScreen').hidden = false;
 }
@@ -1019,17 +1046,23 @@ function drawUI() {
   u.setTransform(UDPR, 0, 0, UDPR, 0, 0); u.clearRect(0, 0, SW, SH);
   if (state === 'title' || !fighters.length) return;
   const [p, c] = fighters, s = clamp(Math.min(SW, SH * 1.6) / 900, 0.55, 1.4), pad = 16, bw = Math.min(SW * 0.36, 460);
-  txt('あなた', pad, 22 * s, 20 * s, CSS.p1, 'left'); txt(online ? 'あいて' : 'CPU（' + ['やさしい', 'ふつう', 'つよい'][difficulty] + '）', SW - pad, 22 * s, 20 * s, CSS.p2, 'right');
-  bar(pad, 38 * s, bw, 16 * s, p.hp / MAX_HP, CSS.p1); bar(SW - pad - bw, 38 * s, bw, 16 * s, c.hp / MAX_HP, CSS.p2, true);
+  txt('あなた', pad, 22 * s, 20 * s, CSS.p1, 'left'); if (!lobby) txt(online ? 'あいて' : 'CPU（' + ['やさしい', 'ふつう', 'つよい'][difficulty] + '）', SW - pad, 22 * s, 20 * s, CSS.p2, 'right');
+  bar(pad, 38 * s, bw, 16 * s, p.hp / MAX_HP, CSS.p1); if (!lobby) bar(SW - pad - bw, 38 * s, bw, 16 * s, c.hp / MAX_HP, CSS.p2, true);
   bar(pad, 60 * s, bw * 0.55, 8 * s, p.ki / KI_MAX, p.ki >= SKILL_COST ? CSS.shield : CSS.dim);
-  bar(SW - pad - bw * 0.55, 60 * s, bw * 0.55, 8 * s, c.ki / KI_MAX, c.ki >= SKILL_COST ? CSS.shield : CSS.dim, true);
+  if (!lobby) bar(SW - pad - bw * 0.55, 60 * s, bw * 0.55, 8 * s, c.ki / KI_MAX, c.ki >= SKILL_COST ? CSS.shield : CSS.dim, true);
   u.fillStyle = CSS.chalk; u.fillRect(pad + bw * 0.55 * 0.5, 57 * s, 2, 14 * s); txt('気', pad + bw * 0.55 + 8, 64 * s, 14 * s, CSS.chalk, 'left');
-  for (let i = 0; i < WIN_POINTS; i++) { txt(i < score[0] ? '★' : '☆', SW / 2 - 40 * s - i * 26 * s, 46 * s, 22 * s, CSS.p1); txt(i < score[1] ? '★' : '☆', SW / 2 + 40 * s + i * 26 * s, 46 * s, 22 * s, CSS.p2); }
-  txt('VS', SW / 2, 46 * s, 18 * s, CSS.chalk);
+  if (!lobby) for (let i = 0; i < WIN_POINTS; i++) { txt(i < score[0] ? '★' : '☆', SW / 2 - 40 * s - i * 26 * s, 46 * s, 22 * s, CSS.p1); txt(i < score[1] ? '★' : '☆', SW / 2 + 40 * s + i * 26 * s, 46 * s, 22 * s, CSS.p2); }
+  if (!lobby) txt('VS', SW / 2, 46 * s, 18 * s, CSS.chalk);
+  if (lobby) {  // 待合：部屋番号を右上に大きく出す
+    const big = clamp(SW * 0.13, 44, 96), blink = 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 500));
+    txt('部屋コード', SW - pad, 14 * s + 4, Math.max(12, 16 * s), CSS.chalk, 'right');
+    txt(lobbyCode, SW - pad, 14 * s + 14 + big * 0.55, big, CSS.p1, 'right');
+    u.globalAlpha = blink; txt('友達に伝えて待っててな', SW - pad, 14 * s + 26 + big * 1.1, Math.max(11, 14 * s), CSS.chalk, 'right'); u.globalAlpha = 1;
+  }
   if (online && ping.n) txt('通信 ' + Math.round(ping.last) + 'ms', SW - pad, 80 * s, 12 * s, ping.last > 200 ? CSS.p2 : CSS.dim, 'right', 'normal');
   // 相手が画面外なら矢印で知らせる
   const sc = c.pos.clone().setY(c.pos.y + 1.2).project(camera);
-  if (!c.ko && (sc.z > 1 || Math.abs(sc.x) > 1 || Math.abs(sc.y) > 1)) {
+  if (!lobby && !c.ko && (sc.z > 1 || Math.abs(sc.x) > 1 || Math.abs(sc.y) > 1)) {
     let ax = sc.x, ay = sc.y; if (sc.z > 1) { ax = -ax; ay = -ay; } const ang = Math.atan2(-ay, ax);
     const ex = SW / 2 + Math.cos(ang) * SW * 0.4, ey = SH / 2 + Math.sin(ang) * SH * 0.38;
     u.save(); u.translate(ex, ey); u.rotate(ang); u.fillStyle = CSS.p2; u.beginPath(); u.moveTo(16, 0); u.lineTo(-8, -10); u.lineTo(-8, 10); u.fill(); u.restore();
@@ -1197,6 +1230,20 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
+// ---- 古い版が残らんように：開いたとき（と戻ってきたとき）に最新の版を確かめて、古かったら自動で読み込み直す ----
+document.getElementById('verNote').textContent = 'v' + GAME_VERSION;
+async function checkVersion() {
+  try {
+    if (!/^https?:$/.test(location.protocol) || state !== 'title' || net || curPeer || localRoom) return;
+    const r = await fetch(location.pathname + '?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return;
+    const m = (await r.text()).match(/GAME_VERSION = '([^']+)'/); if (!m || m[1] === GAME_VERSION) return;
+    const q = new URLSearchParams(location.search);
+    if (q.get('v') === m[1] || state !== 'title' || net || curPeer || localRoom) { document.getElementById('verNote').textContent = 'v' + GAME_VERSION + '（新しい版 ' + m[1] + ' があるで。ページを開き直してな）'; return; }
+    q.set('v', m[1]); L('version_reload', { from: GAME_VERSION, to: m[1] }); location.replace(location.pathname + '?' + q.toString());
+  } catch (e) {}
+}
+checkVersion();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 window.__game = { get playlog() { return PL; }, get state() { return state; }, get fighters() { return fighters; }, get score() { return score; }, recognize, startMatch, get cam() { return { camYaw, camPitch }; } };
 })();
 </script>

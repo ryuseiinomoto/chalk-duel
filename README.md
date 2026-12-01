@@ -16,6 +16,11 @@
 - 部屋はいつもの版とは別（部屋コードが同じでも、いつもの版の人とはつながらない）。友達にも `/proto/` のURLを開いてもらう
 - 試作版を更新したら、`proto/extended-prototype` の `www/index.html`・`playlog.js`・`vendor/` を `proto/` に写し直し、部屋の名前 `chalkduel-v1-`／`BroadcastChannel('chalkduel-'` を `chalkduel-proto-` に変える
 
+**ryuya 版（間合いを取っても攻撃できる）** は https://ryuseiinomoto.github.io/chalk-duel/ryuya/ で遊べる（`ryuya/` フォルダ。`ryuya/ranged-attack` ブランチの `www/` を写したもの）。
+- 近いと斬る（届く距離 3.0m）、離れていると攻撃で「斬撃波」が飛ぶ（6ダメージ、シールドではね返せる、ダッシュでよけられる）
+- 部屋はいつもの版・試作版とは別（`chalkduel-ryuya-`）。友達にも `/ryuya/` のURLを開いてもらう
+- 更新したら、`ryuya/ranged-attack` の `www/index.html`・`playlog.js`・`vendor/`・`models/` を `ryuya/` に写し直す
+
 公開URL https://ryuseiinomoto.github.io/chalk-duel/ を2人とも開く。
 1. 1人が「友達と対戦：部屋を作る」を押す → 4けたの部屋コードが出る
 2. もう1人がそのコードを入れて「部屋に入る」

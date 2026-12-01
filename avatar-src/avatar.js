@@ -71,7 +71,14 @@ function recolor(tex, hex, dark) {
 
 // ------------------------------------------------------------ 読み込み
 let bufferPromise = null;
-const fetchModel = () => (bufferPromise ||= fetch(MODEL_URL).then((r) => {
+// Artifact 版はモデルのファイルを置けないので、文字にしたもの（window.CHALK_MODEL_B64）を先に読み込んでおく
+const fromB64 = (b64) => {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+};
+const fetchModel = () => (bufferPromise ||= window.CHALK_MODEL_B64 ? Promise.resolve(fromB64(window.CHALK_MODEL_B64)) : fetch(MODEL_URL).then((r) => {
   if (!r.ok) throw new Error('model ' + r.status);
   return r.arrayBuffer();
 }));

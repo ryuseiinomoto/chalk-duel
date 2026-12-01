@@ -15,7 +15,15 @@ const body = pick(/<body>([\s\S]*?)<\/body>/i, '<body>');
 const title = pick(/(<title>[\s\S]*?<\/title>)/i, '<title>');
 const styles = [...head.matchAll(/<style>[\s\S]*?<\/style>/gi)].map(m => m[0]).join('\n');
 
-const out = `${title}\n${styles}\n${body}\n`;
+// 3Dキャラのモデルは Artifact に置けない種類のファイルなので、文字にして .js として一緒に公開する（files で models/girl.vrm.js を渡す）
+const modelPath = path.join(ROOT, 'www/models/girl.vrm');
+let bodyOut = body;
+if (fs.existsSync(modelPath) && body.includes('vendor/avatar.bundle.js')) {
+  fs.mkdirSync(path.join(ROOT, 'dist/artifact/models'), { recursive: true });
+  fs.writeFileSync(path.join(ROOT, 'dist/artifact/models/girl.vrm.js'), `window.CHALK_MODEL_B64="${fs.readFileSync(modelPath).toString('base64')}";\n`);
+  bodyOut = body.replace('<script src="vendor/avatar.bundle.js"></script>', '<script src="models/girl.vrm.js"></script>\n<script src="vendor/avatar.bundle.js"></script>');
+}
+const out = `${title}\n${styles}\n${bodyOut}\n`;
 const dir = path.join(ROOT, 'dist/artifact');
 fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(path.join(dir, 'index.html'), out);

@@ -68,6 +68,18 @@ function blocker(def, ax, az, bx, bz) {
   for (const b of def.boxes) { const t = segBox(ax, az, bx, bz, b, 0.45); if (t >= 0 && t < bt) { bt = t; best = b; } }
   return best;
 }
+// (x,z) から向き (dx,dz)（長さ1）へ一気に移るとき、戦場の端や建物の手前で止まる長さを返す（瞬閃など）。y は足の高さ
+function reach(def, x, z, dx, dz, len, y) {
+  if (def.circle) { const lim = def.circle - def.edge, b = x * dx + z * dz, c = x * x + z * z - lim * lim; len = Math.min(len, -b + Math.sqrt(Math.max(0, b * b - c))); }
+  else {
+    const mx = def.hx - def.edge, mz = def.hz - def.edge;
+    if (dx > 1e-9) len = Math.min(len, (mx - x) / dx); else if (dx < -1e-9) len = Math.min(len, (-mx - x) / dx);
+    if (dz > 1e-9) len = Math.min(len, (mz - z) / dz); else if (dz < -1e-9) len = Math.min(len, (-mz - z) / dz);
+  }
+  len = Math.max(0, len);
+  for (const b of def.boxes) { if (y >= b.h - STEP) continue; const t = segBox(x, z, x + dx * len, z + dz * len, b, BODY); if (t >= 0) len = Math.max(0, t * len - 0.02); }
+  return len;
+}
 // CPU 用：相手との間に建物があるとき、回り込むために向かう方向（長さ1）を返す。見えてるなら null
 function steer(def, ax, az, bx, bz) {
   const b = blocker(def, ax, az, bx, bz); if (!b) return null;
@@ -285,5 +297,5 @@ function buildCity(THREE, def) {
   return G;
 }
 
-window.ChalkMaps = { DEFS, STEP, confine, groundY, solid, blocker, steer, camFrac, buildCity };
+window.ChalkMaps = { DEFS, STEP, confine, groundY, solid, blocker, steer, reach, camFrac, buildCity };
 })();

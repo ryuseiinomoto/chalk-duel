@@ -239,7 +239,7 @@ try { const s = localStorage.getItem('chalkduel-skin'); if (SKINS.includes(s)) m
 //  ken ＝剣士（近距離）：これまでどおり。斬って3連コンボ
 //  yumi＝弓使い（遠距離）：地上の攻撃が矢になる（自動で相手をねらう・少し先読みする）。近すぎると弓ではたいて押し返すだけ。体力は少なめ
 const CHARAS = {
-  ken: { name: '剣士', hp: MAX_HP, note: '近づいて斬る。連打で3連コンボ。体力が多い。R（スマホは「瞬閃」）で一瞬で相手の後ろまで移って斬る（3回まで続けて出せる）' },
+  ken: { name: '剣士', hp: MAX_HP, note: '近づいて斬る。連打で3連コンボ。体力が多い。振りはじめに矢を斬り落とせる。R（スマホは「瞬閃」）で一瞬で相手の後ろまで移って斬る（3回まで続けて出せる）' },
   yumi: { name: '弓使い', hp: 150, note: '離れて矢を撃つ。近づかれると弱い（はたいて押し返すだけ）。体力は少なめ' },
 };
 const ARROW = { speed: 38, dmg: 9, r: 0.28, cd: 0.5, lead: 0.5 };  // lead：相手の動きをどれだけ先読みするか（1 で完全に先読み）
@@ -247,6 +247,9 @@ const BASH = { dmg: 5, kb: 15, up: 5, cd: 0.5 };                   // 弓では�
 // 瞬閃（剣士だけ）：一瞬で移って、通り道を斬る。max 回までためておけて、refill 秒で1回分もどる（気は使わへん）。続けて出すときは gap 秒あける
 // 相手が range m より近ければ相手の past m 後ろまで抜ける。遠いときは向いている方（WASD・スティックの向き）へ free m。通り道から width m 以内に相手がおったら dmg
 const SHUN = { max: 3, refill: 1.2, gap: 0.18, range: 9, past: 1.6, free: 6, width: 1.0, dmg: 10, kb: 5, inv: 0.15 };
+// 剣士の斬り：reach より近いと当たる。cut：振りはじめの cutT 秒のあいだ、前から来た矢・チョーク弾を斬り落とす
+// lag：ネット対戦で、斬られる側が通信の遅れぶんだけ間合いを広く見る（斬る側の画面では相手が少し前の位置に見えるため）
+const SLASH = { reach: 2.9, cutT: 0.12, cutR: 2.3, lag: 0.7 };
 let myChara = 'ken';
 try { const s = localStorage.getItem('chalkduel-chara'); if (CHARAS[s]) myChara = s; } catch (e) {}
 function refreshWeapon(f) {
@@ -460,7 +463,7 @@ let online = false, net = null, netTick = 0, lastHeard = 0;
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
-const GAME_VERSION = '0.13.0-3d';  // v0.13.0：マップ選択と「夜の街」（建物を盾にできる広い戦場）。v0.12.7：剣士に瞬閃（R／「瞬閃」ボタン。瞬間移動して斬る・3回までためられる）。v0.12.6：キャラ選択（剣士／弓使い＝遠距離）。v0.12.4 はエイム補助
+const GAME_VERSION = '0.13.1-3d';  // v0.13.1：剣士が矢を斬り落とせる・斬りが少し長い・ネット対戦で斬りが当たりやすい。v0.13.0：マップ選択と「夜の街」（建物を盾にできる広い戦場）。v0.12.7：剣士に瞬閃（R／「瞬閃」ボタン。瞬間移動して斬る・3回までためられる）。v0.12.6：キャラ選択（剣士／弓使い＝遠距離）。v0.12.4 はエイム補助
 let matchT0 = 0;
 const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
 // 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
@@ -471,7 +474,7 @@ try { const old = JSON.parse(localStorage.getItem('chalkduel-log') || 'null');
 function persistLog() { try { localStorage.setItem('chalkduel-log', JSON.stringify(sessionLog)); } catch (e) {} }
 const netEvent = (ev, extra) => { if (sessionLog.netEvents.length >= 200) sessionLog.netEvents.shift(); sessionLog.netEvents.push(Object.assign({ at: new Date().toISOString().slice(5, 23), ev }, extra || {})); persistLog(); L('net', Object.assign({ ev }, extra || {})); };
 let ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 };
-const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0, arrows: 0, arrowHits: 0, bashes: 0, bashHits: 0, shuns: 0, shunHits: 0,
+const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0, arrows: 0, arrowHits: 0, bashes: 0, bashHits: 0, shuns: 0, shunHits: 0, cuts: 0,
   chargeSec: 0, blocked: 0, casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0, maxCombo: 0 });
 const newStrokes = () => ({ tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 });
 function telemetryStart() {
@@ -946,7 +949,7 @@ function updateFighter(f, inp, dt) {
         f.vel.x += Math.sin(f.yaw) * 6; f.vel.z += Math.cos(f.yaw) * 6;
         if (online && f.id === 0) netSend({ t: 'slash', combo: f.combo, yaw: f.yaw, p: f.pos.toArray() });
         let da = Math.abs(toO - f.yaw); if (da > Math.PI) da = Math.PI * 2 - da;
-        const inReach = dO < 2.6 && da < 1.2 && Math.abs(o.pos.y - f.pos.y) < 1.6; let hit = false;
+        const inReach = dO < SLASH.reach && da < 1.2 && Math.abs(o.pos.y - f.pos.y) < 1.6; let hit = false;
         if (inReach) {
           const dmg = [8, 9, 15][f.combo], kb = f.combo === 2 ? 14 : 4;
           hit = damage(o, f, dmg, { x: Math.sin(f.yaw) * kb, z: Math.cos(f.yaw) * kb, y: f.combo === 2 ? 7 : 0 }, 'slash');
@@ -1035,6 +1038,11 @@ function update(rawDt) {
     b.m.position.addScaledVector(b.v, dt); b.life -= dt;
     if (Math.random() < 0.5) dust(b.m.position.clone(), fighters[b.owner].color, 1, 0.5, 0.5);
     const t = fighters[1 - b.owner], tc = t.pos.clone().setY(t.pos.y + 1.1);
+    // 剣士は、振りはじめに前から来た矢・チョーク弾を斬り落とす（チョーク砲は落とせへん）
+    if (b.kind !== 'line' && t.chara === 'ken' && !t.shot && t.swing > 0.2 - SLASH.cutT && !t.ko && !(online && t.id === 1) && b.life > 0 && b.m.position.distanceTo(tc) < SLASH.cutR) {
+      const ca = Math.abs(wrapA(Math.atan2(b.m.position.x - t.pos.x, b.m.position.z - t.pos.z) - t.yaw));
+      if (ca < 1.3) { b.life = 0; b.end = 'cut'; if (online) netSend({ t: 'bgone', id: b.id, cut: 1 }); const sc = S(t); if (sc) sc.cuts++; sfx('block'); dust(b.m.position.clone(), C.chalk, 8, 5, 3); popup(t, '斬り落とし！', t.css, 20); continue; }
+    }
     if (!t.ko && !(online && t.id === 1) && b.m.position.distanceTo(tc) < b.r + 0.75) {
       if (t.shield > 0) { b.owner = t.id; b.v.multiplyScalar(-1.15); if (b.kind === 'arrow') aimArrow(b); if (online) netSend({ t: 'reflect', id: b.id, p: b.m.position.toArray(), v: b.v.toArray() }); b.m.material = bulletMat(t.id); const sr = S(t); if (sr) sr.reflects++; L('reflect', { who: who(t), bullet: b.lid, kind: b.kind }); sfx('block'); popup(t, 'はね返し！', CSS.shield, 24); }
       else if (damage(t, fighters[b.owner], b.dmg, { x: b.v.x * 0.25, z: b.v.z * 0.25 }, b.kind)) { b.life = 0; b.end = 'hit'; if (online) netSend({ t: 'bgone', id: b.id }); }
@@ -1096,7 +1104,7 @@ function onNet(m) {
     r.swing = 0.2; r.shot = false; r.combo = bash ? 0 : clamp(num(m.combo) | 0, 0, 2); r.yaw = num(m.yaw); sfx('swing'); if (S(r)) { if (bash) S(r).bashes++; else S(r).attacks++; }
     const p = vec(m.p), d = p.distanceTo(me.pos); let da = Math.abs(Math.atan2(me.pos.x - p.x, me.pos.z - p.z) - r.yaw); if (da > Math.PI) da = Math.PI * 2 - da;
     if (bash) { if (d < 3 && da < 1.2 && Math.abs(me.pos.y - p.y) < 1.6) damage(me, r, BASH.dmg, { x: Math.sin(r.yaw) * BASH.kb, z: Math.cos(r.yaw) * BASH.kb, y: BASH.up }, 'bash'); }
-    else if (d < 2.6 && da < 1.2 && Math.abs(me.pos.y - p.y) < 1.6) { const kb = r.combo === 2 ? 14 : 4; damage(me, r, [8, 9, 15][r.combo], { x: Math.sin(r.yaw) * kb, z: Math.cos(r.yaw) * kb, y: r.combo === 2 ? 7 : 0 }, 'slash'); }
+    else if (d < SLASH.reach + SLASH.lag && da < 1.2 && Math.abs(me.pos.y - p.y) < 1.6) { const kb = r.combo === 2 ? 14 : 4; damage(me, r, [8, 9, 15][r.combo], { x: Math.sin(r.yaw) * kb, z: Math.cos(r.yaw) * kb, y: r.combo === 2 ? 7 : 0 }, 'slash'); }
   } else if (m.t === 'shun') {  // 相手の瞬閃：通り道を出して、当たったかはこっちで決める
     const cl = v => { v.x = clamp(v.x, -MAP.ext, MAP.ext); v.z = clamp(v.z, -MAP.ext, MAP.ext); v.y = clamp(v.y, 0, 20); return v; };
     const a = cl(vec(m.a)), b = cl(vec(m.b));
@@ -1109,7 +1117,7 @@ function onNet(m) {
   } else if (m.t === 'reflect') {
     const b = bullets.find(b => b.id === m.id); if (b) { b.owner = 1; b.m.position.copy(vec(m.p)); b.v.copy(vec(m.v)); if (b.kind === 'arrow') aimArrow(b); b.m.material = bulletMat(1); b.life = 2; sfx('block'); popup(r, 'はね返し！', CSS.shield, 24); }
   } else if (m.t === 'bgone') {
-    const b = bullets.find(b => b.id === m.id); if (b) b.life = 0;
+    const b = bullets.find(b => b.id === m.id); if (b) { b.life = 0; if (m.cut) { b.end = 'cut'; sfx('block'); dust(b.m.position.clone(), C.chalk, 8, 5, 3); popup(r, '斬り落とし！', r.css, 20); if (S(r)) S(r).cuts++; } }
   } else if (m.t === 'bolt') { addBolt(1, clamp(num(m.x), -MAP.ext, MAP.ext), clamp(num(m.z), -MAP.ext, MAP.ext)); }
   else if (m.t === 'cast') {
     sfx('cast'); dust(r.pos.clone().setY(1), r.color, 14, 7); if (S(r) && S(r).casts[m.type] !== undefined) S(r).casts[m.type]++;
@@ -1176,7 +1184,8 @@ function openRoom(code, host) {
   peer.on('open', () => { if (!live()) return; if (host) setStatus(`部屋コード ${code}　これを友達に伝えてな。入ってくるのを待ってるで…`); if (host) startLobby(code); else wire(peer.connect(id, { reliable: true })); });
   if (host) peer.on('connection', c => { if (net || !live()) { c.close(); return; } wire(c); });
   peer.on('disconnected', () => { if (live()) netEvent('signal-disconnected'); });
-  peer.on('error', e => { if (!live()) return; const t = e && e.type; netEvent('peer-error', { type: t }); if (lobby && t !== 'peer-unavailable') leaveLobby();  // 待合の途中で部屋がこわれたらタイトルに戻す
+  peer.on('error', e => { if (!live()) return; const t = e && e.type; netEvent('peer-error', { type: t }); if (host && t === 'peer-unavailable') return;  // 部屋を作った側には関係ない知らせ（入る側のやり直しで出る）。画面には出さない
+    if (lobby && t !== 'peer-unavailable') leaveLobby();  // 待合の途中で部屋がこわれたらタイトルに戻す
     setStatus(t === 'unavailable-id' ? 'その部屋コードは使われてる。もう一回押してな' : t === 'peer-unavailable' ? 'その部屋が見つからへん。コードを確かめてな' : 'つながらへんかった（' + (t || 'エラー') + '）'); });
 }
 document.getElementById('hostBtn').addEventListener('click', () => { audio(); openRoom(String(Math.floor(1000 + Math.random() * 9000)), true); });
@@ -1399,7 +1408,7 @@ const cmdCv = document.createElement('canvas'), cmdCtx = cmdCv.getContext('2d');
 function drawCommands(p, s, pad) {
   const key = [touchUI, showCmd, p.ki >= SKILL_COST, p.ki >= BIG_JUMP_COST, SW, SH, UDPR, p.chara].join();
   if (key !== cmdKey) {
-    cmdKey = key; cmdCv.width = Math.ceil(Math.min(SW, 420 * Math.max(1, s)) * UDPR); cmdCv.height = Math.ceil(Math.min(SH, 84 * s + 390 * Math.max(1, s)) * UDPR);
+    cmdKey = key; cmdCv.width = Math.ceil(Math.min(SW, 420 * Math.max(1, s)) * UDPR); cmdCv.height = Math.ceil(Math.min(SH, 84 * s + 420 * Math.max(1, s)) * UDPR);
     u = cmdCtx; u.setTransform(UDPR, 0, 0, UDPR, 0, 0); u.clearRect(0, 0, SW, SH);
     try { paintCommands(p, s, pad); } finally { u = ui2d; }
   }
@@ -1414,8 +1423,8 @@ function paintCommands(p, s, pad) {
     : [['line', 'Q押しながら まっすぐ', 'チョーク砲'], ['circle', 'Q押しながら まる', 'シールド'], ['zigzag', 'Q押しながら ジグザグ', 'いなずま']];
   const yumi = p.chara === 'yumi';
   const basics = touchUI
-    ? [...(yumi ? [['攻撃', '矢を撃つ'], ['近くで攻撃', 'はたいて押し返す']] : [['瞬閃', '瞬間移動して斬る（3連）']]), ['空中で攻撃', 'チョーク弾'], ['空中でジャンプ', '大ジャンプ（気20）'], ['ため 長押し', '気をためる']]
-    : [['二本指スワイプ', '視界を回す'], ...(yumi ? [['左クリック', '矢を撃つ'], ['近くで左クリック', 'はたいて押し返す']] : [['左クリック連打', '3連コンボ'], ['R', '瞬閃（瞬間移動＋斬る・3連）']]), ['空中で左クリック', 'チョーク弾'], ['Space ×2', '大ジャンプ（気20）'], ['Shift', 'ダッシュ（むてき）'], ['E 長押し', '気をためる']];
+    ? [...(yumi ? [['攻撃', '矢を撃つ'], ['近くで攻撃', 'はたいて押し返す']] : [['瞬閃', '瞬間移動して斬る（3連）'], ['矢に合わせて攻撃', '斬り落とす']]), ['空中で攻撃', 'チョーク弾'], ['空中でジャンプ', '大ジャンプ（気20）'], ['ため 長押し', '気をためる']]
+    : [['二本指スワイプ', '視界を回す'], ...(yumi ? [['左クリック', '矢を撃つ'], ['近くで左クリック', 'はたいて押し返す']] : [['左クリック連打', '3連コンボ'], ['R', '瞬閃（瞬間移動＋斬る・3連）'], ['矢に合わせて左クリック', '斬り落とす']]), ['空中で左クリック', 'チョーク弾'], ['Space ×2', '大ジャンプ（気20）'], ['Shift', 'ダッシュ（むてき）'], ['E 長押し', '気をためる']];
   const w = fs * 19, h = lh * (skills.length + basics.length + 2) + 10;
   u.fillStyle = 'rgba(10,22,16,0.55)'; u.fillRect(x0 - 6, y0, w, h);
   u.strokeStyle = 'rgba(244,241,230,0.35)'; u.lineWidth = 1.5; u.strokeRect(x0 - 6, y0, w, h);

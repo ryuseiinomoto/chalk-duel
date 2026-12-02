@@ -16,12 +16,16 @@
   .overlay { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
     gap:14px; background:rgba(15,29,23,0.82); text-align:center; padding:16px; box-sizing:border-box; }
   .overlay[hidden] { display:none; }
+  /* タイトルは行が多いので、画面に入りきらへんとき（スマホの横向きなど）は指でスクロールできるようにする。入るときは真ん中に置く */
+  #titleScreen { justify-content:flex-start; overflow-y:auto; touch-action:pan-y; -webkit-overflow-scrolling:touch; }
+  #titleScreen > :first-child { margin-top:auto; } #titleScreen > :last-child { margin-bottom:auto; }
   .title { font-size:clamp(44px,9vw,110px); font-weight:800; letter-spacing:0.04em; line-height:1; }
   .sub { color:var(--p1); font-size:clamp(18px,3vw,36px); font-weight:700; letter-spacing:0.2em; }
   .how { max-width:900px; font-size:clamp(12px,1.7vw,18px); line-height:1.7; opacity:0.88; }
   .how b { color:var(--p1); font-weight:700; }
-  #skinRow { align-items:center; } #skinRow[hidden] { display:none; } .skinLabel { color:var(--chalk,#f4f1e6); opacity:0.8; font-weight:700; }
-  #skinRow button { font-size:0.8em; opacity:0.6; } #skinRow button.on { opacity:1; outline:3px solid var(--p1); }
+  #skinRow, #charaRow { align-items:center; } #skinRow[hidden] { display:none; } .skinLabel { color:var(--chalk,#f4f1e6); opacity:0.8; font-weight:700; }
+  #skinRow button, #charaRow button { font-size:0.8em; opacity:0.6; } #skinRow button.on, #charaRow button.on { opacity:1; outline:3px solid var(--p1); }
+  #charaNote { font-size:clamp(11px,1.5vw,15px); opacity:0.75; margin-top:-8px; }
   .btns { display:flex; gap:14px; flex-wrap:wrap; justify-content:center; }
   button { font:inherit; font-size:clamp(18px,2.6vw,28px); font-weight:700; color:var(--chalk); background:transparent;
     border:3px solid var(--chalk); border-radius:6px; padding:10px 26px; cursor:pointer; }
@@ -54,6 +58,10 @@
     <div class="btns">
       <button data-d="0">やさしい</button><button data-d="1">ふつう</button><button data-d="2">つよい</button>
     </div>
+    <div class="btns" id="charaRow">
+      <span class="skinLabel">キャラ</span><button data-chara="ken">剣士（近距離）</button><button data-chara="yumi">弓使い（遠距離）</button>
+    </div>
+    <div class="how" id="charaNote"></div>
     <div class="btns" id="skinRow" hidden>
       <span class="skinLabel">スキン</span><button data-skin="chalk">チョーク</button><button data-skin="neko">ねこ耳パーカー</button><button data-skin="sumi">墨（笠の浪人）</button>
     </div>
@@ -207,11 +215,29 @@ if (AV) AV.init({ scene, renderer, camera });
 const SKINS = AV ? ['chalk', 'neko', 'sumi'] : ['chalk', 'sumi'];
 let mySkin = 'chalk';
 try { const s = localStorage.getItem('chalkduel-skin'); if (SKINS.includes(s)) mySkin = s; } catch (e) {}
+// キャラ（性能）。スキン（見た目）とは別に選ぶ。ネット対戦では状態メッセージの cr で相手に送る
+//  ken ＝剣士（近距離）：これまでどおり。斬って3連コンボ
+//  yumi＝弓使い（遠距離）：地上の攻撃が矢になる（自動で相手をねらう・少し先読みする）。近すぎると弓ではたいて押し返すだけ。体力は少なめ
+const CHARAS = {
+  ken: { name: '剣士', hp: MAX_HP, note: '近づいて斬る。連打で3連コンボ。体力が多い' },
+  yumi: { name: '弓使い', hp: 150, note: '離れて矢を撃つ。近づかれると弱い（はたいて押し返すだけ）。体力は少なめ' },
+};
+const ARROW = { speed: 38, dmg: 9, r: 0.28, cd: 0.5, lead: 0.5 };  // lead：相手の動きをどれだけ先読みするか（1 で完全に先読み）
+const BASH = { dmg: 5, kb: 15, up: 5, cd: 0.5 };                   // 弓ではたく（弱いけど大きく押し返す）
+let myChara = 'ken';
+try { const s = localStorage.getItem('chalkduel-chara'); if (CHARAS[s]) myChara = s; } catch (e) {}
+function refreshWeapon(f) {
+  const m = f.m, ink = f.skin === 'sumi', bow = f.chara === 'yumi';
+  m.katana.visible = ink && !bow; m.stick.visible = !ink && !bow; m.bow.visible = bow;
+}
+function applyChara(f, chara) {
+  f.chara = CHARAS[chara] ? chara : 'ken'; f.maxHp = CHARAS[f.chara].hp; f.hp = Math.min(f.hp, f.maxHp); refreshWeapon(f);
+}
 function applySkin(f, skin) {
   f.skin = SKINS.includes(skin) ? skin : 'chalk'; if (AV) AV.setSkin(f.id, f.m, f.skin === 'neko');
   // 墨（笠の浪人）：チョーク人形の体と大きなチョークを隠して、墨の体と刀を出す（見た目だけ。動き・当たり・技は同じ）
   const m = f.m, ink = f.skin === 'sumi';
-  m.ink.visible = ink; m.katana.visible = ink; m.stick.visible = !ink; m.shadow.material.opacity = ink ? 0.4 : 0.3;
+  m.ink.visible = ink; m.shadow.material.opacity = ink ? 0.4 : 0.3; refreshWeapon(f);
   for (const o of m.fig) o.visible = !ink && !m.avatar;
 }
 // ---- スキン「墨」：浅く前後に長い墨色の笠・墨色の羽織と袴・帯はプレイヤーの色・刀 ----
@@ -257,6 +283,8 @@ function makeInkParts(color, g, pivot) {
   const blade = withOutline(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 1.45), toon(0xdfe6ea)), 1.12); blade.position.set(0, 0.04, 1.03); blade.rotation.x = -0.08; katana.add(blade);
   return { ink, inkBody: body, inkMat: inkSoft, katana };
 }
+const bowGeo = new THREE.TorusGeometry(0.75, 0.07, 6, 18, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2);  // 上下に長く、前（+z）にふくらむ弧
+const bowStringGeo = new THREE.CylinderGeometry(0.015, 0.015, 1.5, 4);
 function makeFighterMesh(color) {
   const g = new THREE.Group();
   const white = toon(C.chalk), mine = toon(color), black = new THREE.MeshBasicMaterial({ color: 0x111111 });
@@ -270,6 +298,10 @@ function makeFighterMesh(color) {
   const pivot = new THREE.Group(); pivot.position.set(0.55, 1.25, 0.05); g.add(pivot);
   const stick = withOutline(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 1.6, 10), mine), 1.15);
   stick.rotation.x = Math.PI / 2; stick.position.z = 0.8; pivot.add(stick);
+  // 武器：弓（弓使いのときだけ出す。弧はプレイヤーの色、弦はチョークの白）
+  const bow = new THREE.Group(); bow.visible = false; bow.position.z = 0.35; pivot.add(bow);
+  bow.add(new THREE.Mesh(bowGeo, mine));
+  bow.add(new THREE.Mesh(bowStringGeo, white));
   // シールド（チョークで描いた輪）
   const shield = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.06, 6, 40), new THREE.MeshBasicMaterial({ color: C.shield, transparent: true, opacity: 0.85 }));
   shield.position.y = 1.1; shield.visible = false; g.add(shield);
@@ -280,11 +312,11 @@ function makeFighterMesh(color) {
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.6, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3 }));
   shadow.rotation.x = -Math.PI / 2;
   scene.add(g); scene.add(shadow);
-  return Object.assign({ g, body, head, pivot, stick, shield, ring, shadow, mats: [white], fig, avatar: null }, makeInkParts(color, g, pivot));
+  return Object.assign({ g, body, head, pivot, stick, bow, shield, ring, shadow, mats: [white], fig, avatar: null }, makeInkParts(color, g, pivot));
 }
 function makeFighter(id) {
   const color = id ? C.p2 : C.p1;
-  return { id, color, css: id ? CSS.p2 : CSS.p1, m: makeFighterMesh(color), skin: 'chalk',
+  return { id, color, css: id ? CSS.p2 : CSS.p1, m: makeFighterMesh(color), skin: 'chalk', chara: 'ken', maxHp: MAX_HP, shot: false,
     pos: new THREE.Vector3(id ? 8 : -8, 0, 0), vel: new THREE.Vector3(), yaw: id ? -Math.PI / 2 : Math.PI / 2,
     hp: MAX_HP, ki: 50, onGround: true, usedBig: false, bigJump: false,
     atkCd: 0, combo: 0, comboT: 0, swing: 0, dashT: 0, dashCd: 0, stun: 0, inv: 1.2, shield: 0, flash: 0, airCd: 0,
@@ -293,7 +325,7 @@ function makeFighter(id) {
 function placeFighter(f, x) {
   f.netInit = false;
   f.pos.set(x, 0, 0); f.vel.set(0, 0, 0); f.yaw = x < 0 ? Math.PI / 2 : -Math.PI / 2;
-  Object.assign(f, { hp: MAX_HP, ki: 50, onGround: true, usedBig: false, bigJump: false, atkCd: 0, combo: 0, comboT: 0, swing: 0,
+  Object.assign(f, { hp: f.maxHp, ki: 50, onGround: true, usedBig: false, bigJump: false, atkCd: 0, combo: 0, comboT: 0, swing: 0, shot: false,
     dashT: 0, dashCd: 0, stun: 0, inv: 1.2, shield: 0, flash: 0, airCd: 0, charging: false, ko: false });
 }
 
@@ -328,6 +360,8 @@ function updateParticles(dt) {
 }
 let bullets = [], bolts = [], popups = [];
 const bulletGeo = new THREE.SphereGeometry(1, 14, 10), bulletMats = [];
+const arrowGeo = new THREE.CylinderGeometry(0.02, 0.3, 1, 6).rotateX(Math.PI / 2);  // 矢：先（+z）がとがった細長い形。飛ぶ向きに向ける
+const aimArrow = b => { const p = b.m.position; b.m.lookAt(p.x + b.v.x, p.y + b.v.y, p.z + b.v.z); };
 const bulletMat = id => bulletMats[id] || (bulletMats[id] = toon(id ? C.p2 : C.p1));  // 弾の色は使い回す（撃つたびに作らない）
 // いなずまの形と色は使い回す（撃つたびに作ると、初回に一瞬止まる）
 const boltRingGeo = new THREE.RingGeometry(2.4, 2.8, 40);
@@ -337,7 +371,7 @@ const boltLineMat = new THREE.MeshBasicMaterial({ color: C.bolt });
 function warmUpEffects() {
   const tmp = new THREE.Group();
   tmp.add(new THREE.Mesh(boltRingGeo, boltRingMat), new THREE.Mesh(partGeo, boltLineMat));
-  tmp.add(new THREE.Mesh(bulletGeo, bulletMat(0)), new THREE.Mesh(bulletGeo, OUTLINE));
+  tmp.add(new THREE.Mesh(bulletGeo, bulletMat(0)), new THREE.Mesh(bulletGeo, OUTLINE), new THREE.Mesh(arrowGeo, bulletMat(1)));
   scene.add(tmp);
   const pc = partMesh.count, sc = splatMesh.count; partMesh.count = splatMesh.count = 1;
   try { renderer.compile(scene, camera); } catch (e) {}
@@ -345,9 +379,10 @@ function warmUpEffects() {
   scene.remove(tmp);
 }
 warmUpEffects();
-function spawnBullet(f, target, speed, dmg, r, kind) {
+function spawnBullet(f, target, speed, dmg, r, kind, lead = 0) {
   const from = f.pos.clone().add(new THREE.Vector3(0, 1.3, 0));
   const to = target.pos.clone().add(new THREE.Vector3(0, 1.0, 0));
+  if (lead) { const tt = from.distanceTo(to) / speed * lead; to.x += target.vel.x * tt; to.z += target.vel.z * tt; }  // 少し先をねらう
   if (f.id === 1 && !online) { const e = (kind === 'air' ? [3.2, 2.2, 0.9] : [1.8, 1.2, 0.4])[difficulty]; to.x += rand(-e, e); to.z += rand(-e, e); }  // CPUはねらいを少し外す
   const v = to.sub(from).normalize().multiplyScalar(speed);
   const id = online && f.id === 0 ? (net.host ? 'h' : 'g') + (bulletSeq++) : null;
@@ -356,8 +391,10 @@ function spawnBullet(f, target, speed, dmg, r, kind) {
 }
 let bulletSeq = 0, logBulletSeq = 0;
 function addBullet(owner, from, v, dmg, r, kind, id) {
-  const m = withOutline(new THREE.Mesh(bulletGeo, bulletMat(owner)), 1.15); m.scale.setScalar(r); m.position.copy(from); scene.add(m);
-  bullets.push({ m, v, owner, dmg, r, kind, life: 2.2, id, lid: ++logBulletSeq, src: owner });
+  const arrow = kind === 'arrow', m = withOutline(new THREE.Mesh(arrow ? arrowGeo : bulletGeo, bulletMat(owner)), 1.15); m.position.copy(from); scene.add(m);
+  if (arrow) m.scale.set(r * 1.6, r * 1.6, 2.2); else m.scale.setScalar(r);
+  const b = { m, v, owner, dmg, r, kind, life: 2.2, id, lid: ++logBulletSeq, src: owner }; if (arrow) aimArrow(b);
+  bullets.push(b);
 }
 function spawnBolt(f, target) {
   if (online && f.id === 0) netSend({ t: 'bolt', x: target.pos.x, z: target.pos.z });
@@ -400,7 +437,7 @@ let online = false, net = null, netTick = 0, lastHeard = 0;
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
-const GAME_VERSION = '0.12.4-3d';  // v0.12.4：エイム補助（離れた相手をカメラが少し追う）だけを足したもの
+const GAME_VERSION = '0.12.6-3d';  // v0.12.6：キャラ選択（剣士／弓使い＝遠距離）。v0.12.4 はエイム補助
 let matchT0 = 0;
 const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
 // 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
@@ -411,7 +448,7 @@ try { const old = JSON.parse(localStorage.getItem('chalkduel-log') || 'null');
 function persistLog() { try { localStorage.setItem('chalkduel-log', JSON.stringify(sessionLog)); } catch (e) {} }
 const netEvent = (ev, extra) => { if (sessionLog.netEvents.length >= 200) sessionLog.netEvents.shift(); sessionLog.netEvents.push(Object.assign({ at: new Date().toISOString().slice(5, 23), ev }, extra || {})); persistLog(); L('net', Object.assign({ ev }, extra || {})); };
 let ping = { n: 0, sum: 0, max: 0, last: 0, timer: 0 };
-const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0,
+const newSide = () => ({ dmgDealt: 0, dmgTaken: 0, attacks: 0, hits: 0, dashes: 0, jumps: 0, bigJumps: 0, airShots: 0, airHits: 0, landHits: 0, arrows: 0, arrowHits: 0, bashes: 0, bashHits: 0,
   chargeSec: 0, blocked: 0, casts: { line: 0, circle: 0, zigzag: 0 }, castHits: { line: 0, zigzag: 0 }, reflects: 0, maxCombo: 0 });
 const newStrokes = () => ({ tap: 0, line: 0, circle: 0, zigzag: 0, none: 0, noKi: 0 });
 function telemetryStart() {
@@ -469,7 +506,7 @@ function clearShots() {
 function startLobby(code) {
   lobby = true; lobbyCode = String(code); online = false; score = [0, 0]; T = null; RS = null; resetFloor();
   if (!fighters.length) fighters = [makeFighter(0), makeFighter(1)];
-  applySkin(fighters[0], mySkin);
+  applySkin(fighters[0], mySkin); applyChara(fighters[0], myChara);
   placeFighter(fighters[0], -8); placeFighter(fighters[1], 8); fighters[1].pos.set(0, -200, 0); fighters[1].netT = null;  // 相手はまだおらん
   clearShots(); roundOver = false; roundTimer = 0; roundMsg = ''; camYaw = Math.PI / 2; stroke = null; timeScale = 1; state = 'play';
   document.getElementById('titleScreen').hidden = true; document.getElementById('resultScreen').hidden = true;
@@ -486,9 +523,9 @@ function leaveLobby() {
 function startMatch(d, isOnline) {
   lobby = false;
   online = !!isOnline && !!net; difficulty = d; score = [0, 0]; roundNo = 0; lastHeard = performance.now(); resetFloor(); telemetryStart();
-  L('match_start', { difficulty: T.difficulty, matchId: T.matchId, online, role: online ? (net.host ? 'host' : 'guest') : null }); L('screen', { screen: 'play' });
+  T.chara = myChara; L('match_start', { difficulty: T.difficulty, matchId: T.matchId, chara: myChara, online, role: online ? (net.host ? 'host' : 'guest') : null }); L('screen', { screen: 'play' });
   if (!fighters.length) fighters = [makeFighter(0), makeFighter(1)];
-  applySkin(fighters[0], mySkin); if (!online) applySkin(fighters[1], 'chalk');
+  applySkin(fighters[0], mySkin); applyChara(fighters[0], myChara); if (!online) { applySkin(fighters[1], 'chalk'); applyChara(fighters[1], 'ken'); }
   startRound(); state = 'play';
   document.getElementById('titleScreen').hidden = true; document.getElementById('resultScreen').hidden = true;
   paused = false; menuBtn.hidden = false; document.getElementById('menuScreen').hidden = true;
@@ -691,7 +728,7 @@ function damage(t, src, dmg, kb, kind) {
   if (t.inv > 0 || t.dashT > 0) { L('damage_blocked', { from: src ? who(src) : null, to: who(t), dmg, kind, reason: t.dashT > 0 ? 'dash' : 'invincible' }); return false; }
   if (t.shield > 0) { L('damage_blocked', { from: src ? who(src) : null, to: who(t), dmg, kind, reason: 'shield' }); const sb = S(t); if (sb) sb.blocked++; sfx('block'); dust(t.pos.clone().setY(1.2), C.shield, 6); popup(t, 'ガード', CSS.shield, 22); return false; }
   const A = S(src), B = S(t);
-  if (A) { A.dmgDealt += dmg; if (kind === 'slash') A.hits++; else if (kind === 'air') A.airHits++; else if (kind === 'land') A.landHits++; else A.castHits[kind]++; }
+  if (A) { A.dmgDealt += dmg; if (kind === 'slash') A.hits++; else if (kind === 'air') A.airHits++; else if (kind === 'land') A.landHits++; else if (kind === 'arrow') A.arrowHits++; else if (kind === 'bash') A.bashHits++; else A.castHits[kind]++; }
   if (B) B.dmgTaken += dmg;
   if (t.hp - dmg <= 0 && RS) RS.koBy = kind;
   if (kind === 'slash' && A) A.maxCombo = Math.max(A.maxCombo, src.combo + 1);
@@ -801,7 +838,23 @@ function updateFighter(f, inp, dt) {
     if (inp.attack) {
       if (!f.onGround) {
         if (f.airCd <= 0) { f.airCd = f.id === 1 && !online ? [1.3, 0.9, 0.5][difficulty] : 0.4; f.yaw = toO; spawnBullet(f, o, 26, 9, 0.3, 'air'); sfx('shot'); if (st) st.airShots++; L('air_shot', { who: who(f), pos: vec(f.pos), dist: r2(dO) }); }
+      } else if (f.atkCd <= 0 && f.chara === 'yumi') {
+        // 弓使い：自動で相手を向いて矢を撃つ（撃つあいだは足がおそくなり、少し後ろに下がる）。近すぎるときは弓ではたいて押し返す
+        f.yaw = toO; f.combo = 0; f.comboT = 0; f.swing = 0.2;
+        const near = dO < 2.6 && Math.abs(o.pos.y - f.pos.y) < 1.6;
+        if (near) {
+          f.shot = false; f.atkCd = BASH.cd; sfx('swing'); if (st) st.bashes++;
+          if (online && f.id === 0) netSend({ t: 'slash', k: 'bash', combo: 0, yaw: f.yaw, p: f.pos.toArray() });
+          const hit = damage(o, f, BASH.dmg, { x: Math.sin(f.yaw) * BASH.kb, z: Math.cos(f.yaw) * BASH.kb, y: BASH.up }, 'bash');
+          L('bash', { who: who(f), dist: r2(dO), hit: online && f.id === 0 ? null : hit });
+        } else {
+          f.shot = true; f.atkCd = f.id === 1 && !online ? [1.1, 0.8, 0.55][difficulty] : ARROW.cd; sfx('shot'); if (st) st.arrows++;
+          f.vel.x -= Math.sin(f.yaw) * 3; f.vel.z -= Math.cos(f.yaw) * 3;
+          spawnBullet(f, o, ARROW.speed, ARROW.dmg, ARROW.r, 'arrow', ARROW.lead);
+          L('arrow', { who: who(f), pos: vec(f.pos), dist: r2(dO) });
+        }
       } else if (f.atkCd <= 0) {
+        f.shot = false;
         if (dO < 9) f.yaw = toO;  // 近ければ自動で相手の方を向く
         f.combo = f.comboT > 0 ? (f.combo + 1) % 3 : 0; f.comboT = 0.65; f.atkCd = f.combo === 2 ? 0.45 : 0.24; f.swing = 0.2; sfx('swing'); if (st) st.attacks++;
         f.vel.x += Math.sin(f.yaw) * 6; f.vel.z += Math.cos(f.yaw) * 6;
@@ -852,7 +905,9 @@ function syncMesh(f, now) {
   m.g.rotation.z = moving ? Math.sin(f.walk) * 0.06 : 0;
   m.g.rotation.x = f.ko ? -1.3 : (f.charging ? 0.15 : 0);
   // 振りのアニメ
-  if (f.swing > 0) { const t = 1 - f.swing / 0.2, dir = f.combo % 2 ? -1 : 1; m.pivot.rotation.y = dir * (1.4 - t * 2.8); m.pivot.rotation.x = f.combo === 2 ? -1 + t * 1.6 : 0; }
+  if (f.swing > 0 && f.shot) { const t = 1 - f.swing / 0.2; m.pivot.rotation.y = 0; m.pivot.rotation.x = 0; m.bow.position.z = 0.35 - Math.sin(t * Math.PI) * 0.22; }  // 矢を撃つ：弓を正面にかまえて、はねる
+  else if (f.swing > 0) { const t = 1 - f.swing / 0.2, dir = f.combo % 2 ? -1 : 1; m.pivot.rotation.y = dir * (1.4 - t * 2.8); m.pivot.rotation.x = f.combo === 2 ? -1 + t * 1.6 : 0; }
+  else if (f.chara === 'yumi') { m.pivot.rotation.y = 0.2; m.pivot.rotation.x = -0.1; m.bow.position.z = 0.35; }
   else { m.pivot.rotation.y = 0.5; m.pivot.rotation.x = -0.4; }
   m.shield.visible = f.shield > 0; if (f.shield > 0) { m.shield.rotation.y += 0.08; m.shield.material.opacity = 0.5 + 0.35 * Math.sin(now / 60); }
   m.ring.visible = f.charging; if (f.charging) m.ring.scale.setScalar(1 + 0.15 * Math.sin(now / 50));
@@ -885,7 +940,7 @@ function update(rawDt) {
     updateRemote(c, dt);
     netTick -= rawDt;
     ping.timer -= rawDt; if (ping.timer <= 0) { ping.timer = 2; netSend({ t: 'ping', ts: performance.now() }); }
-    if (netTick <= 0) { netTick = 0.05; netSend({ t: 's', p: p.pos.toArray(), v: p.vel.toArray(), yaw: p.yaw, hp: p.hp, ki: p.ki, sh: p.shield, inv: p.inv, ch: p.charging, g: p.onGround, sk: mySkin }); }
+    if (netTick <= 0) { netTick = 0.05; netSend({ t: 's', p: p.pos.toArray(), v: p.vel.toArray(), yaw: p.yaw, hp: p.hp, ki: p.ki, sh: p.shield, inv: p.inv, ch: p.charging, g: p.onGround, sk: mySkin, cr: myChara }); }
     if (performance.now() - lastHeard > 6000) { netLost('相手との接続が切れたで'); return; }
   } else if (!lobby) updateFighter(c, roundOver || roundTimer > 0 ? { mx: 0, mz: 0 } : cpuInput(c, p, dt), dt);
   for (const b of bullets) {
@@ -893,7 +948,7 @@ function update(rawDt) {
     if (Math.random() < 0.5) dust(b.m.position.clone(), fighters[b.owner].color, 1, 0.5, 0.5);
     const t = fighters[1 - b.owner], tc = t.pos.clone().setY(t.pos.y + 1.1);
     if (!t.ko && !(online && t.id === 1) && b.m.position.distanceTo(tc) < b.r + 0.75) {
-      if (t.shield > 0) { b.owner = t.id; b.v.multiplyScalar(-1.15); if (online) netSend({ t: 'reflect', id: b.id, p: b.m.position.toArray(), v: b.v.toArray() }); b.m.material = bulletMat(t.id); const sr = S(t); if (sr) sr.reflects++; L('reflect', { who: who(t), bullet: b.lid, kind: b.kind }); sfx('block'); popup(t, 'はね返し！', CSS.shield, 24); }
+      if (t.shield > 0) { b.owner = t.id; b.v.multiplyScalar(-1.15); if (b.kind === 'arrow') aimArrow(b); if (online) netSend({ t: 'reflect', id: b.id, p: b.m.position.toArray(), v: b.v.toArray() }); b.m.material = bulletMat(t.id); const sr = S(t); if (sr) sr.reflects++; L('reflect', { who: who(t), bullet: b.lid, kind: b.kind }); sfx('block'); popup(t, 'はね返し！', CSS.shield, 24); }
       else if (damage(t, fighters[b.owner], b.dmg, { x: b.v.x * 0.25, z: b.v.z * 0.25 }, b.kind)) { b.life = 0; b.end = 'hit'; if (online) netSend({ t: 'bgone', id: b.id }); }
     }
     const bp = b.m.position;
@@ -943,17 +998,21 @@ function onNet(m) {
   const vec = a => new THREE.Vector3(num(a && a[0]), num(a && a[1]), num(a && a[2]));
   if (m.t === 's') {
     r.netT = vec(m.p); r.netV = vec(m.v); r.netYaw = num(m.yaw); if (!r.netInit) { r.pos.copy(r.netT); r.netInit = true; }
-    r.hp = clamp(num(m.hp), 0, MAX_HP); r.ki = clamp(num(m.ki), 0, KI_MAX); r.shield = num(m.sh); r.inv = num(m.inv); r.charging = !!m.ch; r.onGround = !!m.g;
+    if ((CHARAS[m.cr] ? m.cr : 'ken') !== r.chara) applyChara(r, m.cr);
+    r.hp = clamp(num(m.hp), 0, r.maxHp); r.ki = clamp(num(m.ki), 0, KI_MAX); r.shield = num(m.sh); r.inv = num(m.inv); r.charging = !!m.ch; r.onGround = !!m.g;
     if ((m.sk || 'chalk') !== r.skin) applySkin(r, m.sk);
   } else if (m.t === 'slash') {
-    r.swing = 0.2; r.combo = clamp(num(m.combo) | 0, 0, 2); r.yaw = num(m.yaw); sfx('swing'); if (S(r)) S(r).attacks++;
+    const bash = m.k === 'bash';
+    r.swing = 0.2; r.shot = false; r.combo = bash ? 0 : clamp(num(m.combo) | 0, 0, 2); r.yaw = num(m.yaw); sfx('swing'); if (S(r)) { if (bash) S(r).bashes++; else S(r).attacks++; }
     const p = vec(m.p), d = p.distanceTo(me.pos); let da = Math.abs(Math.atan2(me.pos.x - p.x, me.pos.z - p.z) - r.yaw); if (da > Math.PI) da = Math.PI * 2 - da;
-    if (d < 2.6 && da < 1.2 && Math.abs(me.pos.y - p.y) < 1.6) { const kb = r.combo === 2 ? 14 : 4; damage(me, r, [8, 9, 15][r.combo], { x: Math.sin(r.yaw) * kb, z: Math.cos(r.yaw) * kb, y: r.combo === 2 ? 7 : 0 }, 'slash'); }
+    if (bash) { if (d < 3 && da < 1.2 && Math.abs(me.pos.y - p.y) < 1.6) damage(me, r, BASH.dmg, { x: Math.sin(r.yaw) * BASH.kb, z: Math.cos(r.yaw) * BASH.kb, y: BASH.up }, 'bash'); }
+    else if (d < 2.6 && da < 1.2 && Math.abs(me.pos.y - p.y) < 1.6) { const kb = r.combo === 2 ? 14 : 4; damage(me, r, [8, 9, 15][r.combo], { x: Math.sin(r.yaw) * kb, z: Math.cos(r.yaw) * kb, y: r.combo === 2 ? 7 : 0 }, 'slash'); }
   } else if (m.t === 'bullet') {
-    const kind = m.kind === 'line' ? 'line' : 'air'; if (kind === 'air' && S(r)) S(r).airShots++;
-    addBullet(1, vec(m.p), vec(m.v), kind === 'line' ? 28 : 9, kind === 'line' ? 0.55 : 0.3, kind, String(m.id)); sfx('shot');
+    const kind = m.kind === 'line' || m.kind === 'arrow' ? m.kind : 'air'; if (kind === 'air' && S(r)) S(r).airShots++;
+    if (kind === 'arrow') { r.swing = 0.2; r.shot = true; if (S(r)) S(r).arrows++; }  // 相手の弓もはねて見える
+    addBullet(1, vec(m.p), vec(m.v), kind === 'line' ? 28 : kind === 'arrow' ? ARROW.dmg : 9, kind === 'line' ? 0.55 : kind === 'arrow' ? ARROW.r : 0.3, kind, String(m.id)); sfx('shot');
   } else if (m.t === 'reflect') {
-    const b = bullets.find(b => b.id === m.id); if (b) { b.owner = 1; b.m.position.copy(vec(m.p)); b.v.copy(vec(m.v)); b.m.material = bulletMat(1); b.life = 2; sfx('block'); popup(r, 'はね返し！', CSS.shield, 24); }
+    const b = bullets.find(b => b.id === m.id); if (b) { b.owner = 1; b.m.position.copy(vec(m.p)); b.v.copy(vec(m.v)); if (b.kind === 'arrow') aimArrow(b); b.m.material = bulletMat(1); b.life = 2; sfx('block'); popup(r, 'はね返し！', CSS.shield, 24); }
   } else if (m.t === 'bgone') {
     const b = bullets.find(b => b.id === m.id); if (b) b.life = 0;
   } else if (m.t === 'bolt') { addBolt(1, clamp(num(m.x), -R, R), clamp(num(m.z), -R, R)); }
@@ -967,7 +1026,7 @@ function onNet(m) {
     const dmg = clamp(num(m.dmg), 0, 40), A = S(me), B = S(r);
     L('hit_confirmed', { dmg, kind: String(m.kind || ''), oppHp: Math.round(r.hp) });
     me.ki = Math.min(KI_MAX, me.ki + 10); r.flash = 0.15; sfx('hit'); shake = Math.max(shake, 0.12); hitStop = 0.04;
-    if (A) { A.dmgDealt += dmg; if (m.kind === 'slash') A.hits++; else if (m.kind === 'air') A.airHits++; else if (m.kind === 'land') A.landHits++; else if (A.castHits[m.kind] !== undefined) A.castHits[m.kind]++;
+    if (A) { A.dmgDealt += dmg; if (m.kind === 'slash') A.hits++; else if (m.kind === 'air') A.airHits++; else if (m.kind === 'land') A.landHits++; else if (m.kind === 'arrow') A.arrowHits++; else if (m.kind === 'bash') A.bashHits++; else if (A.castHits[m.kind] !== undefined) A.castHits[m.kind]++;
       if (m.kind === 'slash') A.maxCombo = Math.max(A.maxCombo, me.combo + 1); } if (B) B.dmgTaken += dmg;
     if (RS) RS.lastHitKind = String(m.kind || '') || null;  // 相手を倒した技（KOは相手側が決めるので、最後に当たった技を覚えておく）
     dust(r.pos.clone().setY(1.2), r.color, 12, 8); splat(r.pos.x, r.pos.z, r.css, 1.2);
@@ -1162,8 +1221,8 @@ function drawUI() {
   u.setTransform(UDPR, 0, 0, UDPR, 0, 0); u.clearRect(0, 0, SW, SH);
   if (state === 'title' || !fighters.length) return;
   const [p, c] = fighters, s = clamp(Math.min(SW, SH * 1.6) / 900, 0.55, 1.4), pad = 16, bw = Math.min(SW * 0.36, 460);
-  txt('あなた', pad, 22 * s, 20 * s, CSS.p1, 'left'); if (!lobby) txt(online ? 'あいて' : 'CPU（' + ['やさしい', 'ふつう', 'つよい'][difficulty] + '）', SW - pad, 22 * s, 20 * s, CSS.p2, 'right');
-  bar(pad, 38 * s, bw, 16 * s, p.hp / MAX_HP, CSS.p1); if (!lobby) bar(SW - pad - bw, 38 * s, bw, 16 * s, c.hp / MAX_HP, CSS.p2, true);
+  txt('あなた（' + CHARAS[p.chara].name + '）', pad, 22 * s, 20 * s, CSS.p1, 'left'); if (!lobby) txt(online ? 'あいて（' + CHARAS[c.chara].name + '）' : 'CPU（' + ['やさしい', 'ふつう', 'つよい'][difficulty] + '）', SW - pad, 22 * s, 20 * s, CSS.p2, 'right');
+  bar(pad, 38 * s, bw, 16 * s, p.hp / p.maxHp, CSS.p1); if (!lobby) bar(SW - pad - bw, 38 * s, bw, 16 * s, c.hp / c.maxHp, CSS.p2, true);
   bar(pad, 60 * s, bw * 0.55, 8 * s, p.ki / KI_MAX, p.ki >= SKILL_COST ? CSS.shield : CSS.dim);
   if (!lobby) bar(SW - pad - bw * 0.55, 60 * s, bw * 0.55, 8 * s, c.ki / KI_MAX, c.ki >= SKILL_COST ? CSS.shield : CSS.dim, true);
   u.fillStyle = CSS.chalk; u.fillRect(pad + bw * 0.55 * 0.5, 57 * s, 2, 14 * s); txt('気', pad + bw * 0.55 + 8, 64 * s, 14 * s, CSS.chalk, 'left');
@@ -1227,9 +1286,9 @@ function glyph(kind, x, y, r, color) {
 // 文字が多くて毎コマ描くと重いので、別の紙に描いておいて、中身が変わったときだけ描き直す
 const cmdCv = document.createElement('canvas'), cmdCtx = cmdCv.getContext('2d'); let cmdKey = '';
 function drawCommands(p, s, pad) {
-  const key = [touchUI, showCmd, p.ki >= SKILL_COST, p.ki >= BIG_JUMP_COST, SW, SH, UDPR].join();
+  const key = [touchUI, showCmd, p.ki >= SKILL_COST, p.ki >= BIG_JUMP_COST, SW, SH, UDPR, p.chara].join();
   if (key !== cmdKey) {
-    cmdKey = key; cmdCv.width = Math.ceil(Math.min(SW, 420 * Math.max(1, s)) * UDPR); cmdCv.height = Math.ceil(Math.min(SH, 84 * s + 330 * Math.max(1, s)) * UDPR);
+    cmdKey = key; cmdCv.width = Math.ceil(Math.min(SW, 420 * Math.max(1, s)) * UDPR); cmdCv.height = Math.ceil(Math.min(SH, 84 * s + 360 * Math.max(1, s)) * UDPR);
     u = cmdCtx; u.setTransform(UDPR, 0, 0, UDPR, 0, 0); u.clearRect(0, 0, SW, SH);
     try { paintCommands(p, s, pad); } finally { u = ui2d; }
   }
@@ -1242,9 +1301,10 @@ function paintCommands(p, s, pad) {
   const skills = touchUI
     ? [['line', '上に まっすぐ描く', 'チョーク砲'], ['circle', '上に まる描く', 'シールド'], ['zigzag', '上に ジグザグ描く', 'いなずま']]
     : [['line', 'Q押しながら まっすぐ', 'チョーク砲'], ['circle', 'Q押しながら まる', 'シールド'], ['zigzag', 'Q押しながら ジグザグ', 'いなずま']];
+  const yumi = p.chara === 'yumi';
   const basics = touchUI
-    ? [['空中で攻撃', 'チョーク弾'], ['空中でジャンプ', '大ジャンプ（気20）'], ['ため 長押し', '気をためる']]
-    : [['二本指スワイプ', '視界を回す'], ['左クリック連打', '3連コンボ'], ['空中で左クリック', 'チョーク弾'], ['Space ×2', '大ジャンプ（気20）'], ['Shift', 'ダッシュ（むてき）'], ['E 長押し', '気をためる']];
+    ? [...(yumi ? [['攻撃', '矢を撃つ'], ['近くで攻撃', 'はたいて押し返す']] : []), ['空中で攻撃', 'チョーク弾'], ['空中でジャンプ', '大ジャンプ（気20）'], ['ため 長押し', '気をためる']]
+    : [['二本指スワイプ', '視界を回す'], ...(yumi ? [['左クリック', '矢を撃つ'], ['近くで左クリック', 'はたいて押し返す']] : [['左クリック連打', '3連コンボ']]), ['空中で左クリック', 'チョーク弾'], ['Space ×2', '大ジャンプ（気20）'], ['Shift', 'ダッシュ（むてき）'], ['E 長押し', '気をためる']];
   const w = fs * 19, h = lh * (skills.length + basics.length + 2) + 10;
   u.fillStyle = 'rgba(10,22,16,0.55)'; u.fillRect(x0 - 6, y0, w, h);
   u.strokeStyle = 'rgba(244,241,230,0.35)'; u.lineWidth = 1.5; u.strokeRect(x0 - 6, y0, w, h);
@@ -1292,6 +1352,14 @@ if (SKINS.length > 1) {
   }));
   show(); if (mySkin === 'neko') AV.load(0);
 }
+{ // キャラ選択（選んだら覚えておく）
+  const row = document.getElementById('charaRow'), note = document.getElementById('charaNote');
+  const show = () => { row.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.chara === myChara)); note.textContent = CHARAS[myChara].name + '：' + CHARAS[myChara].note; };
+  row.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    myChara = b.dataset.chara; try { localStorage.setItem('chalkduel-chara', myChara); } catch (e) {} show(); L('chara', { chara: myChara });
+  }));
+  show();
+}
 document.querySelectorAll('#titleScreen button[data-d]').forEach(b => b.addEventListener('click', () => startMatch(+b.dataset.d)));
 document.getElementById('againBtn').addEventListener('click', () => { if (net) { netSend({ t: 'rematch' }); startMatch(0, true); } else startMatch(difficulty); });
 document.getElementById('backBtn').addEventListener('click', () => {
@@ -1305,7 +1373,7 @@ const newFr = () => ({ n: 0, sum: 0, max: 0, slow: 0 });
 let fr = newFr(), hist = [0, 0, 0, 0, 0, 0];
 const r1 = v => Math.round(v * 10) / 10;
 const fSnap = f => ({ pos: vec(f.pos), vel: vec(f.vel), yaw: r2(f.yaw), hp: Math.round(f.hp), ki: Math.round(f.ki), ground: f.onGround, charging: f.charging,
-  shield: r2(f.shield), stun: r2(f.stun), inv: r2(f.inv), dash: r2(f.dashT), combo: f.combo, swing: f.swing > 0, ko: f.ko });
+  shield: r2(f.shield), stun: r2(f.stun), inv: r2(f.inv), dash: r2(f.dashT), combo: f.combo, swing: f.swing > 0, ko: f.ko, chara: f.chara });
 function logFrame(raw) {
   if (!PL) return;
   frameNo++; PL.tick();
@@ -1361,7 +1429,7 @@ async function checkVersion() {
 }
 checkVersion();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
-window.__game = { get playlog() { return PL; }, get state() { return state; }, get fighters() { return fighters; }, get score() { return score; }, recognize, startMatch, get cam() { return { camYaw, camPitch }; }, set camYaw(v) { camYaw = v; }, get aimAssist() { return aimAssist; }, set aimAssist(v) { setAimAssist(!!v, false); } };
+window.__game = { get playlog() { return PL; }, get state() { return state; }, get fighters() { return fighters; }, get chara() { return myChara; }, get bullets() { return bullets; }, get score() { return score; }, recognize, startMatch, get cam() { return { camYaw, camPitch }; }, set camYaw(v) { camYaw = v; }, get aimAssist() { return aimAssist; }, set aimAssist(v) { setAimAssist(!!v, false); } };
 })();
 </script>
 </body>

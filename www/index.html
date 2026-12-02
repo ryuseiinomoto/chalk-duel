@@ -23,8 +23,8 @@
   .sub { color:var(--p1); font-size:clamp(18px,3vw,36px); font-weight:700; letter-spacing:0.2em; }
   .how { max-width:900px; font-size:clamp(12px,1.7vw,18px); line-height:1.7; opacity:0.88; }
   .how b { color:var(--p1); font-weight:700; }
-  #skinRow, #charaRow { align-items:center; } #skinRow[hidden] { display:none; } .skinLabel { color:var(--chalk,#f4f1e6); opacity:0.8; font-weight:700; }
-  #skinRow button, #charaRow button { font-size:0.8em; opacity:0.6; } #skinRow button.on, #charaRow button.on { opacity:1; outline:3px solid var(--p1); }
+  #skinRow, #charaRow, #mapRow { align-items:center; } #skinRow[hidden] { display:none; } .skinLabel { color:var(--chalk,#f4f1e6); opacity:0.8; font-weight:700; }
+  #skinRow button, #charaRow button, #mapRow button { font-size:0.8em; opacity:0.6; } #skinRow button.on, #charaRow button.on, #mapRow button.on { opacity:1; outline:3px solid var(--p1); }
   #charaNote { font-size:clamp(11px,1.5vw,15px); opacity:0.75; margin-top:-8px; }
   .btns { display:flex; gap:14px; flex-wrap:wrap; justify-content:center; }
   button { font:inherit; font-size:clamp(18px,2.6vw,28px); font-weight:700; color:var(--chalk); background:transparent;
@@ -65,6 +65,9 @@
     <div class="btns" id="skinRow" hidden>
       <span class="skinLabel">スキン</span><button data-skin="chalk">チョーク</button><button data-skin="neko">ねこ耳パーカー</button><button data-skin="sumi">墨（笠の浪人）</button>
     </div>
+    <div class="btns" id="mapRow">
+      <span class="skinLabel">マップ</span><button data-map="board">黒板</button><button data-map="city">夜の街（建物あり）</button>
+    </div>
     <div class="btns" id="onlineRow">
       <button id="hostBtn">友達と対戦：部屋を作る</button>
       <input id="roomInput" placeholder="部屋コード" maxlength="4" inputmode="numeric" autocomplete="off">
@@ -98,6 +101,7 @@
 <script src="vendor/avatar.bundle.js"></script>
 <script src="vendor/peerjs.min.js"></script>
 <script src="playlog.js"></script>
+<script src="maps.js"></script>
 <script>
 (() => {
 'use strict';
@@ -130,7 +134,7 @@ function resize() {
 }
 addEventListener('resize', resize);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x2a4a3a, 0.75));
+const hemi = new THREE.HemisphereLight(0xffffff, 0x2a4a3a, 0.75); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(8, 20, 6); scene.add(sun);
 
 // トゥーン調の3段階グラデーション
@@ -184,10 +188,11 @@ function splat(x, z, color, size = 1) {
   splatMesh.count = Math.min(splatN, SPLAT_MAX); splatMesh.instanceMatrix.needsUpdate = true; splatMesh.instanceColor.needsUpdate = true;
 }
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE), new THREE.MeshLambertMaterial({ map: floorTex }));
-floor.rotation.x = -Math.PI / 2; scene.add(floor);
+const boardG = new THREE.Group(); scene.add(boardG);  // 黒板マップの見た目（ほかのマップのときは隠す）
+floor.rotation.x = -Math.PI / 2; boardG.add(floor);
 // 外側：教室の床（木）とチョーク置きの柵
 const outer = new THREE.Mesh(new THREE.RingGeometry(FLOOR_SIZE / 2 * 0.98, 80, 48), new THREE.MeshLambertMaterial({ color: 0x3a2716 }));
-outer.rotation.x = -Math.PI / 2; outer.position.y = -0.01; scene.add(outer);
+outer.rotation.x = -Math.PI / 2; outer.position.y = -0.01; boardG.add(outer);
 const posts = 36;
 { // 36本をまとめて描く（1本ずつやと72回ぶん描くことになって重い）
   const geo = new THREE.CylinderGeometry(0.22, 0.22, 1.2, 10), chalkColors = [C.chalk, C.chalk, C.p1, C.p2, 0x9fd8ff];
@@ -197,7 +202,7 @@ const posts = 36;
     sticks.setMatrixAt(i, tmpM.makeScale(1, 1, 1).setPosition(x, 0.6, z)); sticks.setColorAt(i, tmpC.set(chalkColors[i % chalkColors.length]));
     lines.setMatrixAt(i, tmpM.makeScale(1.12, 1.12, 1.12).setPosition(x, 0.6, z));
   }
-  scene.add(sticks, lines);
+  boardG.add(sticks, lines);
 }
 // 遠くの大きな黒板の壁
 const wallCv = document.createElement('canvas'); wallCv.width = 2048; wallCv.height = 256;
@@ -206,7 +211,22 @@ const wallCv = document.createElement('canvas'); wallCv.width = 2048; wallCv.hei
   ['こくばん', 'けんか禁止', '1-2', 'Σ', '起立・礼', 'がんばろう', 'π', '下校は5時'].forEach((t, i) => w.fillText(t, 60 + i * 250, 100 + (i % 2) * 90)); }
 const wallTex = new THREE.CanvasTexture(wallCv); wallTex.wrapS = THREE.RepeatWrapping; wallTex.repeat.x = -2;
 const wall = new THREE.Mesh(new THREE.CylinderGeometry(48, 48, 18, 48, 1, true), new THREE.MeshBasicMaterial({ map: wallTex, side: THREE.BackSide, fog: false }));
-wall.position.y = 7; scene.add(wall);
+wall.position.y = 7; boardG.add(wall);
+
+// ================= マップ（対戦ステージ） =================
+// 配置と当たり判定は maps.js。黒板は今までどおりの丸い闘技場、夜の街は建物を盾にできる広い四角の戦場
+const CM = window.ChalkMaps, MAP_IDS = Object.keys(CM.DEFS);
+let MAP = CM.DEFS.board, myMap = 'board', cityG = null, camClip = 1;
+try { const s = localStorage.getItem('chalkduel-map'); if (MAP_IDS.includes(s)) myMap = s; } catch (e) {}
+function setMap(id) {
+  const d = CM.DEFS[id] || CM.DEFS.board; MAP = d; camClip = 1;
+  if (d.id === 'city' && !cityG) { cityG = CM.buildCity(THREE, d); scene.add(cityG); }  // 街は最初に選んだときに1回だけ作る
+  boardG.visible = d.id === 'board'; if (cityG) cityG.visible = d.id === 'city';
+  scene.background.setHex(d.bg); scene.fog.color.setHex(d.fog[0]); scene.fog.near = d.fog[1]; scene.fog.far = d.fog[2];
+  hemi.color.setHex(d.hemi[0]); hemi.groundColor.setHex(d.hemi[1]); hemi.intensity = d.hemi[2];
+  sun.color.setHex(d.sun[0]); sun.intensity = d.sun[1]; sun.position.set(d.sun[2], d.sun[3], d.sun[4]);
+  if (cityG && d.id === 'city') renderer.compile(scene, camera);  // 初めて映るときに止まらんよう、先に準備しておく
+}
 
 // ================= キャラクター =================
 // スキン（見た目）。最初は全員チョーク人形。タイトル画面で選んだスキンは自分のキャラだけに付く（ネット対戦では相手にも見える）
@@ -443,7 +463,7 @@ let online = false, net = null, netTick = 0, lastHeard = 0;
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
-const GAME_VERSION = '0.12.8-3d';  // v0.12.8：剣士が矢を斬り落とせる・斬りが少し長い・ネット対戦で斬りが当たりやすい。v0.12.7：剣士に瞬閃（R／「瞬閃」ボタン。瞬間移動して斬る・3回までためられる）。v0.12.6：キャラ選択（剣士／弓使い＝遠距離）。v0.12.4 はエイム補助
+const GAME_VERSION = '0.13.1-3d';  // v0.13.1：剣士が矢を斬り落とせる・斬りが少し長い・ネット対戦で斬りが当たりやすい。v0.13.0：マップ選択と「夜の街」（建物を盾にできる広い戦場）。v0.12.7：剣士に瞬閃（R／「瞬閃」ボタン。瞬間移動して斬る・3回までためられる）。v0.12.6：キャラ選択（剣士／弓使い＝遠距離）。v0.12.4 はエイム補助
 let matchT0 = 0;
 const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
 // 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
@@ -511,10 +531,10 @@ function clearShots() {
   for (const b of bolts) { scene.remove(b.ring); if (b.line) scene.remove(b.line); } bolts = [];
 }
 function startLobby(code) {
-  lobby = true; lobbyCode = String(code); online = false; score = [0, 0]; T = null; RS = null; resetFloor();
+  lobby = true; lobbyCode = String(code); online = false; score = [0, 0]; T = null; RS = null; setMap(myMap); resetFloor();
   if (!fighters.length) fighters = [makeFighter(0), makeFighter(1)];
   applySkin(fighters[0], mySkin); applyChara(fighters[0], myChara);
-  placeFighter(fighters[0], -8); placeFighter(fighters[1], 8); fighters[1].pos.set(0, -200, 0); fighters[1].netT = null;  // 相手はまだおらん
+  placeFighter(fighters[0], -MAP.spawn); placeFighter(fighters[1], MAP.spawn); fighters[1].pos.set(0, -200, 0); fighters[1].netT = null;  // 相手はまだおらん
   clearShots(); roundOver = false; roundTimer = 0; roundMsg = ''; camYaw = Math.PI / 2; stroke = null; timeScale = 1; state = 'play';
   document.getElementById('titleScreen').hidden = true; document.getElementById('resultScreen').hidden = true;
   paused = false; menuBtn.hidden = false; document.getElementById('menuScreen').hidden = true;
@@ -529,7 +549,9 @@ function leaveLobby() {
 }
 function startMatch(d, isOnline) {
   lobby = false;
-  online = !!isOnline && !!net; difficulty = d; score = [0, 0]; roundNo = 0; lastHeard = performance.now(); resetFloor(); telemetryStart();
+  online = !!isOnline && !!net; difficulty = d; score = [0, 0]; roundNo = 0; lastHeard = performance.now();
+  if (!online || net.host) setMap(myMap);  // ネット対戦は部屋を作った人のマップで戦う（入った人には start の知らせで届く）
+  resetFloor(); telemetryStart(); L('map_use', { map: MAP.id });
   T.chara = myChara; L('match_start', { difficulty: T.difficulty, matchId: T.matchId, chara: myChara, online, role: online ? (net.host ? 'host' : 'guest') : null }); L('screen', { screen: 'play' });
   if (!fighters.length) fighters = [makeFighter(0), makeFighter(1)];
   applySkin(fighters[0], mySkin); applyChara(fighters[0], myChara); if (!online) { applySkin(fighters[1], 'chalk'); applyChara(fighters[1], 'ken'); }
@@ -539,7 +561,7 @@ function startMatch(d, isOnline) {
   audio(); try { glCanvas.focus(); } catch (e) {}
 }
 function startRound() {
-  const side = online && !net.host ? 8 : -8;
+  const side = online && !net.host ? MAP.spawn : -MAP.spawn;
   placeFighter(fighters[0], side); placeFighter(fighters[1], -side); fighters[1].netT = null;
   clearShots();
   roundOver = false; roundMsg = 'ラウンド ' + (score[0] + score[1] + 1); roundTimer = 1.3; camYaw = side < 0 ? Math.PI / 2 : -Math.PI / 2; stroke = null;
@@ -759,9 +781,8 @@ function shunsen(f, o, inp) {
   let dx, dz, len;
   if (oOk && dO < SHUN.range && dO > 0.01) { dx = (o.pos.x - f.pos.x) / dO; dz = (o.pos.z - f.pos.z) / dO; len = dO + SHUN.past; }
   else { dx = inp.mx; dz = inp.mz; if (Math.hypot(dx, dz) < 0.2) { dx = Math.sin(f.yaw); dz = Math.cos(f.yaw); } const m = Math.hypot(dx, dz) || 1; dx /= m; dz /= m; len = SHUN.free; }
-  // 闘技場の外に出えへん長さにする
-  const lim = R - 0.6, b = f.pos.x * dx + f.pos.z * dz, c = f.pos.x * f.pos.x + f.pos.z * f.pos.z - lim * lim;
-  len = Math.max(0, Math.min(len, -b + Math.sqrt(Math.max(0, b * b - c))));
+  // 戦場の外に出えへん・建物を通り抜けへん長さにする（黒板マップは今までと同じ計算）
+  len = CM.reach(MAP, f.pos.x, f.pos.z, dx, dz, len, f.pos.y);
   f.pos.x += dx * len; f.pos.z += dz * len;
   f.shun--; f.shunCd = SHUN.gap; f.inv = Math.max(f.inv, SHUN.inv); f.vel.x = dx * 4; f.vel.z = dz * 4;
   f.yaw = oOk ? Math.atan2(o.pos.x - f.pos.x, o.pos.z - f.pos.z) : Math.atan2(dx, dz);  // 抜けたら相手の方へふり返る（そのまま斬れる）
@@ -823,7 +844,9 @@ function cpuInput(f, o, dt) {
   if (s.chargeT > 0) { s.chargeT -= dt; inp.charge = true; inp.mx = inp.mz = 0; if (dist2(f.pos, o.pos) < 5) s.chargeT = 0; return inp; }
   if (s.t > 0) return inp;
   s.t = P.react * rand(0.7, 1.3);
-  const d = dist2(f.pos, o.pos), dx = (o.pos.x - f.pos.x) / (d || 1), dz = (o.pos.z - f.pos.z) / (d || 1);
+  const d = dist2(f.pos, o.pos); let dx = (o.pos.x - f.pos.x) / (d || 1), dz = (o.pos.z - f.pos.z) / (d || 1);
+  // 建物のあるマップ：相手との間に建物があったら、角を回り込む向きに進む（まっすぐの技は撃たない）
+  const way = MAP.boxes.length ? CM.steer(MAP, f.pos.x, f.pos.z, o.pos.x, o.pos.z) : null, sees = !way; if (way) { dx = way.x; dz = way.z; }
   // ログ：行動が変わったとき・攻撃や技を出したときだけ記録
   const dec = (tag) => { const act = inp.attack || inp.dash || inp.jump || tag.startsWith('cast') || tag === 'threat-shield' || tag === 'charge';
     if (tag !== s.lastTag || act) L('ai', { tag, dist: r2(d), ki: Math.round(f.ki), hp: Math.round(f.hp), act: { attack: inp.attack, dash: inp.dash, jump: inp.jump } });
@@ -837,15 +860,15 @@ function cpuInput(f, o, dt) {
   // 剣士の CPU も瞬閃で詰める（つよいほどよく使う）
   if (f.chara === 'ken' && f.shun >= 1 && f.shunCd <= 0 && d > 3 && d < SHUN.range && Math.random() < [0.1, 0.2, 0.35][difficulty]) { inp.shun = true; return dec('shun'); }
   let tag = '';
-  if (!f.onGround && d > 3 && Math.random() < P.aggro) { inp.attack = true; tag = 'air-attack'; }
+  if (!f.onGround && d > 3 && sees && Math.random() < P.aggro) { inp.attack = true; tag = 'air-attack'; }
   if (f.ki >= SKILL_COST && Math.random() < P.skill * 0.35) {
-    if (d > 7) { cast(f, 'line'); return dec('cast-line'); }
+    if (d > 7 && sees) { cast(f, 'line'); return dec('cast-line'); }
     if (Math.random() < 0.5) { cast(f, 'zigzag'); return dec('cast-zigzag'); }
   }
-  if (d > 11 && f.ki < SKILL_COST && Math.random() < 0.35) { s.chargeT = rand(0.6, 1.2); return dec('charge'); }
+  if (d > 11 && f.ki < SKILL_COST && Math.random() < (sees ? 0.35 : 0.08)) { s.chargeT = rand(0.6, 1.2); return dec('charge'); }
   if (Math.random() < 0.25) s.strafe *= -1;
   if (Math.random() < P.jump * 0.3) inp.jump = true;
-  if (d > 2.2) {
+  if (d > 2.2 || way) {
     s.mx = dx * P.speed - dz * 0.35 * s.strafe; s.mz = dz * P.speed + dx * 0.35 * s.strafe;
     if (d > 8 && Math.random() < 0.15 * P.aggro) inp.dash = true;
     tag = tag || (inp.dash ? 'approach-dash' : 'approach');
@@ -947,20 +970,22 @@ function updateFighter(f, inp, dt) {
   else { f.vel.x *= 0.92; f.vel.z *= 0.92; }
   if (!f.onGround) f.vel.y -= GRAV * dt;
   f.pos.addScaledVector(f.vel, dt);
-  if (f.pos.y <= 0) {
+  CM.confine(MAP, f.pos);  // 戦場の端と建物（屋根より上にいるときは通れる）
+  const gy = CM.groundY(MAP, f.pos.x, f.pos.z, f.pos.y);  // 足もとの高さ（屋根に乗ってたらその高さ）
+  if (f.onGround && f.pos.y > gy + 0.01) f.onGround = false;  // 屋根のふちから出たら落ちる
+  if (f.pos.y <= gy) {
     if (!f.onGround) {
-      f.onGround = true; f.vel.y = 0; f.pos.y = 0; sfx('land');
-      const bigLand = f.bigJump, landHit = bigLand && dist2(f.pos, o.pos) < 3.6 && o.pos.y < 1.2;
+      f.onGround = true; f.vel.y = 0; f.pos.y = gy; sfx('land');
+      const bigLand = f.bigJump, landHit = bigLand && dist2(f.pos, o.pos) < 3.6 && Math.abs(o.pos.y - gy) < 1.2;
       L('land', { who: who(f), big: bigLand, inRange: landHit, pos: vec(f.pos) });
       if (f.bigJump) {  // 大ジャンプの着地でチョークが飛び散る
         if (online && f.id === 0) netSend({ t: 'land', x: f.pos.x, z: f.pos.z });
         f.bigJump = false; shake = 0.35; dust(f.pos.clone(), f.color, 30, 10, 4); splat(f.pos.x, f.pos.z, f.css, 3.5);
-        if (dist2(f.pos, o.pos) < 3.6 && o.pos.y < 1.2) damage(o, f, 14, { x: (o.pos.x - f.pos.x) * 3, z: (o.pos.z - f.pos.z) * 3, y: 6 }, 'land');
+        if (dist2(f.pos, o.pos) < 3.6 && Math.abs(o.pos.y - gy) < 1.2) damage(o, f, 14, { x: (o.pos.x - f.pos.x) * 3, z: (o.pos.z - f.pos.z) * 3, y: 6 }, 'land');
       }
     }
-    f.pos.y = 0;
+    f.pos.y = gy;
   }
-  const r = Math.hypot(f.pos.x, f.pos.z), lim = R - 0.6; if (r > lim) { f.pos.x *= lim / r; f.pos.z *= lim / r; }
   const sep = dist2(f.pos, o.pos); if (sep < 1.2 && sep > 0 && !o.ko && Math.abs(f.pos.y - o.pos.y) < 1.5) { const p = (1.2 - sep) / 2; f.pos.x -= (o.pos.x - f.pos.x) / sep * p; f.pos.z -= (o.pos.z - f.pos.z) / sep * p; }
   f.walk += Math.hypot(f.vel.x, f.vel.z) * dt * 1.4;
 }
@@ -980,7 +1005,7 @@ function syncMesh(f, now) {
   m.g.visible = !(f.inv > 0 && Math.floor(f.inv * 15) % 2) && !(lobby && f.id === 1); m.shadow.visible = !(lobby && f.id === 1);
   m.mats[0].color.setHex(f.flash > 0 ? 0xffffff : C.chalk); m.mats[0].emissive && m.mats[0].emissive.setHex(f.flash > 0 ? 0x666666 : 0);
   m.inkMat.color.setHex(f.flash > 0 ? 0xffffff : C_INK_SOFT);  // 墨のスキンも当たると白く光る
-  m.shadow.position.set(f.pos.x, 0.02, f.pos.z); m.shadow.scale.setScalar(Math.max(0.4, 1 - f.pos.y * 0.08));
+  const sy = CM.groundY(MAP, f.pos.x, f.pos.z, f.pos.y); m.shadow.position.set(f.pos.x, sy + 0.02, f.pos.z); m.shadow.scale.setScalar(Math.max(0.4, 1 - (f.pos.y - sy) * 0.08));
   if (m.avatar) { m.g.rotation.z = 0; m.avatar.sync(f, now); }
 }
 function update(rawDt) {
@@ -1006,7 +1031,7 @@ function update(rawDt) {
     updateRemote(c, dt);
     netTick -= rawDt;
     ping.timer -= rawDt; if (ping.timer <= 0) { ping.timer = 2; netSend({ t: 'ping', ts: performance.now() }); }
-    if (netTick <= 0) { netTick = 0.05; netSend({ t: 's', p: p.pos.toArray(), v: p.vel.toArray(), yaw: p.yaw, hp: p.hp, ki: p.ki, sh: p.shield, inv: p.inv, ch: p.charging, g: p.onGround, sk: mySkin, cr: myChara }); }
+    if (netTick <= 0) { netTick = 0.05; netSend({ t: 's', p: p.pos.toArray(), v: p.vel.toArray(), yaw: p.yaw, hp: p.hp, ki: p.ki, sh: p.shield, inv: p.inv, ch: p.charging, g: p.onGround, sk: mySkin, cr: myChara, mp: net && net.host ? MAP.id : undefined }); }
     if (performance.now() - lastHeard > 6000) { netLost('相手との接続が切れたで'); return; }
   } else if (!lobby) updateFighter(c, roundOver || roundTimer > 0 ? { mx: 0, mz: 0 } : cpuInput(c, p, dt), dt);
   for (const b of bullets) {
@@ -1023,7 +1048,8 @@ function update(rawDt) {
       else if (damage(t, fighters[b.owner], b.dmg, { x: b.v.x * 0.25, z: b.v.z * 0.25 }, b.kind)) { b.life = 0; b.end = 'hit'; if (online) netSend({ t: 'bgone', id: b.id }); }
     }
     const bp = b.m.position;
-    if (bp.y < 0.1 || Math.hypot(bp.x, bp.z) > R + 2) { b.life = 0; b.end = b.end || (bp.y < 0.1 ? 'ground' : 'out'); splat(bp.x, bp.z, fighters[b.owner].css, b.r * 2.5); dust(bp.clone(), fighters[b.owner].color, 6, 3); }
+    const hitWall = CM.solid(MAP, bp.x, bp.y, bp.z);  // 建物に当たった弾は消える（建物を盾にできる）
+    if (bp.y < 0.1 || hitWall) { b.life = 0; b.end = b.end || (bp.y < 0.1 ? 'ground' : hitWall); splat(bp.x, bp.z, fighters[b.owner].css, b.r * 2.5); dust(bp.clone(), fighters[b.owner].color, 6, 3); }
   }
   bullets = bullets.filter(b => { if (b.life > 0) return true; L('bullet_end', { bullet: b.lid, netId: b.id, from: who(fighters[b.src]), owner: who(fighters[b.owner]), kind: b.kind, end: b.end || 'expired', pos: vec(b.m.position) }); scene.remove(b.m); return false; });
   for (const b of bolts) {
@@ -1061,7 +1087,7 @@ function onNet(m) {
   if (m.t === 's' && T && T.net && online && state === 'play') { const gap = nowT - lastHeard; T.net.stateMsgs++; if (gap > T.net.maxGapMs) T.net.maxGapMs = Math.round(gap); if (gap > 300) T.net.gapsOver300ms++; }
   if (m.t === 'hit' && T && T.net) T.net.hitsReported++;
   lastHeard = nowT;
-  if (m.t === 'start') { if (net && !net.host) startMatch(0, true); return; }
+  if (m.t === 'start') { if (net && !net.host) { setMap(MAP_IDS.includes(m.map) ? m.map : 'board'); startMatch(0, true); } return; }
   if (m.t === 'rematch') { if (net) startMatch(0, true); return; }
   if (m.t === 'bye') { netLost('相手が対戦をやめたで'); return; }
   if (!online || state === 'title' || fighters.length < 2) return;
@@ -1072,6 +1098,7 @@ function onNet(m) {
     if ((CHARAS[m.cr] ? m.cr : 'ken') !== r.chara) applyChara(r, m.cr);
     r.hp = clamp(num(m.hp), 0, r.maxHp); r.ki = clamp(num(m.ki), 0, KI_MAX); r.shield = num(m.sh); r.inv = num(m.inv); r.charging = !!m.ch; r.onGround = !!m.g;
     if ((m.sk || 'chalk') !== r.skin) applySkin(r, m.sk);
+    if (net && !net.host && MAP_IDS.includes(m.mp) && m.mp !== MAP.id) setMap(m.mp);  // 念のため：部屋を作った人と同じマップにそろえる
   } else if (m.t === 'slash') {
     const bash = m.k === 'bash';
     r.swing = 0.2; r.shot = false; r.combo = bash ? 0 : clamp(num(m.combo) | 0, 0, 2); r.yaw = num(m.yaw); sfx('swing'); if (S(r)) { if (bash) S(r).bashes++; else S(r).attacks++; }
@@ -1079,7 +1106,7 @@ function onNet(m) {
     if (bash) { if (d < 3 && da < 1.2 && Math.abs(me.pos.y - p.y) < 1.6) damage(me, r, BASH.dmg, { x: Math.sin(r.yaw) * BASH.kb, z: Math.cos(r.yaw) * BASH.kb, y: BASH.up }, 'bash'); }
     else if (d < SLASH.reach + SLASH.lag && da < 1.2 && Math.abs(me.pos.y - p.y) < 1.6) { const kb = r.combo === 2 ? 14 : 4; damage(me, r, [8, 9, 15][r.combo], { x: Math.sin(r.yaw) * kb, z: Math.cos(r.yaw) * kb, y: r.combo === 2 ? 7 : 0 }, 'slash'); }
   } else if (m.t === 'shun') {  // 相手の瞬閃：通り道を出して、当たったかはこっちで決める
-    const cl = v => { v.x = clamp(v.x, -R, R); v.z = clamp(v.z, -R, R); v.y = clamp(v.y, 0, 20); return v; };
+    const cl = v => { v.x = clamp(v.x, -MAP.ext, MAP.ext); v.z = clamp(v.z, -MAP.ext, MAP.ext); v.y = clamp(v.y, 0, 20); return v; };
     const a = cl(vec(m.a)), b = cl(vec(m.b));
     addStreak(r, a, b); r.pos.copy(b); r.netT = b.clone(); r.swing = 0.2; r.combo = 1; r.shot = false; sfx('dash'); sfx('swing'); if (S(r)) S(r).shuns++;
     shunHits(r, me, a, b);
@@ -1091,7 +1118,7 @@ function onNet(m) {
     const b = bullets.find(b => b.id === m.id); if (b) { b.owner = 1; b.m.position.copy(vec(m.p)); b.v.copy(vec(m.v)); if (b.kind === 'arrow') aimArrow(b); b.m.material = bulletMat(1); b.life = 2; sfx('block'); popup(r, 'はね返し！', CSS.shield, 24); }
   } else if (m.t === 'bgone') {
     const b = bullets.find(b => b.id === m.id); if (b) { b.life = 0; if (m.cut) { b.end = 'cut'; sfx('block'); dust(b.m.position.clone(), C.chalk, 8, 5, 3); popup(r, '斬り落とし！', r.css, 20); if (S(r)) S(r).cuts++; } }
-  } else if (m.t === 'bolt') { addBolt(1, clamp(num(m.x), -R, R), clamp(num(m.z), -R, R)); }
+  } else if (m.t === 'bolt') { addBolt(1, clamp(num(m.x), -MAP.ext, MAP.ext), clamp(num(m.z), -MAP.ext, MAP.ext)); }
   else if (m.t === 'cast') {
     sfx('cast'); dust(r.pos.clone().setY(1), r.color, 14, 7); if (S(r) && S(r).casts[m.type] !== undefined) S(r).casts[m.type]++;
     popup(r, m.type === 'circle' ? 'シールド！' : m.type === 'line' ? 'チョーク砲！' : 'いなずま！', m.type === 'circle' ? CSS.shield : r.css);
@@ -1126,7 +1153,7 @@ function netLost(msg) {
 function netReady(tr) {
   netEvent('connected', { role: tr.host ? 'host' : 'guest' });
   net = tr; lastHeard = performance.now();
-  if (tr.host) { netSend({ t: 'start' }); startMatch(0, true); } else setStatus('つながった！はじまるで…');
+  if (tr.host) { netSend({ t: 'start', map: myMap }); startMatch(0, true); } else setStatus('つながった！はじまるで…');
 }
 // 今ひらいている部屋（つなぎ口）。新しく部屋を作る／入るときは、前のを必ず閉じる。
 // 閉じへんと、自分で作った部屋に自分で入れてしまって、自分の分身と対戦になる
@@ -1278,12 +1305,17 @@ document.querySelectorAll('.aimBtn').forEach(b => b.addEventListener('click', ()
 setAimAssist(aimAssist, false);
 function updateCamera(dt) {
   const p = fighters[0]; if (!p) { // タイトル画面：ゆっくり回る
-    const t = performance.now() / 6000; camera.position.set(Math.cos(t) * 18, 8, Math.sin(t) * 18); camera.lookAt(0, 0, 0); return;
+    const t = performance.now() / 6000, [tr, th] = MAP.titleCam; camera.position.set(Math.cos(t) * tr, th, Math.sin(t) * tr); camera.lookAt(0, 0, 0); return;
   }
   camTarget.lerp(new THREE.Vector3(p.pos.x, p.pos.y * 0.6 + 1.4, p.pos.z), Math.min(1, dt * 10));
   aimAssistStep(dt);
   const fx = Math.sin(camYaw), fz = Math.cos(camYaw), cp = Math.cos(camPitch), sp = Math.sin(camPitch);
   camera.position.set(camTarget.x - fx * camDist * cp, camTarget.y + camDist * sp + 0.6, camTarget.z - fz * camDist * cp);
+  if (MAP.boxes.length) {  // 建物のあるマップ：カメラが壁の中に入らんように、壁の手前まで寄せる（寄るのは一瞬、戻るのはなめらか）
+    const hx = camTarget.x, hy = camTarget.y + 0.6, hz = camTarget.z, k = CM.camFrac(MAP, hx, hy, hz, camera.position.x, camera.position.y, camera.position.z);
+    camClip = k < camClip ? k : camClip + (k - camClip) * Math.min(1, dt * 5);
+    if (camClip < 0.999) camera.position.set(hx + (camera.position.x - hx) * camClip, hy + (camera.position.y - hy) * camClip, hz + (camera.position.z - hz) * camClip);
+  }
   if (shake > 0) camera.position.add(new THREE.Vector3(rand(-shake, shake), rand(-shake, shake), rand(-shake, shake)));
   camera.lookAt(camTarget.x + fx * 3, camTarget.y + 0.4, camTarget.z + fz * 3);
 }
@@ -1449,6 +1481,15 @@ if (SKINS.length > 1) {
   }));
   show();
 }
+// マップ選択（選んだら覚えておく。タイトルのうしろに選んだマップが映る）
+{
+  const row = document.getElementById('mapRow'), show = () => row.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.map === myMap));
+  row.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    myMap = b.dataset.map; try { localStorage.setItem('chalkduel-map', myMap); } catch (e) {}
+    show(); if (state === 'title' && !net) setMap(myMap); L('map', { map: myMap });
+  }));
+  show(); setMap(myMap);
+}
 document.querySelectorAll('#titleScreen button[data-d]').forEach(b => b.addEventListener('click', () => startMatch(+b.dataset.d)));
 document.getElementById('againBtn').addEventListener('click', () => { if (net) { netSend({ t: 'rematch' }); startMatch(0, true); } else startMatch(difficulty); });
 document.getElementById('backBtn').addEventListener('click', () => {
@@ -1518,7 +1559,7 @@ async function checkVersion() {
 }
 checkVersion();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
-window.__game = { get playlog() { return PL; }, get state() { return state; }, get fighters() { return fighters; }, get chara() { return myChara; }, get bullets() { return bullets; }, get score() { return score; }, recognize, startMatch, get cam() { return { camYaw, camPitch }; }, set camYaw(v) { camYaw = v; }, get aimAssist() { return aimAssist; }, set aimAssist(v) { setAimAssist(!!v, false); } };
+window.__game = { get map() { return MAP.id; }, get playlog() { return PL; }, get state() { return state; }, get fighters() { return fighters; }, get chara() { return myChara; }, get bullets() { return bullets; }, get score() { return score; }, recognize, startMatch, get cam() { return { camYaw, camPitch }; }, set camYaw(v) { camYaw = v; }, get aimAssist() { return aimAssist; }, set aimAssist(v) { setAimAssist(!!v, false); } };
 })();
 </script>
 </body>

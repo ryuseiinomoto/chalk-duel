@@ -88,9 +88,10 @@ App Store 提出には Apple Developer Program（年 12,980円前後）への登
 ## 確認のしかた（PR を出す前）
 
 ```
+git fetch origin
 node tools/check.mjs        # npm run check でも同じ
 ```
 
-origin/main との差分を見て、JS の構文・HTML 内の script の構文・差分の書式（衝突マーカー・行末の空白）・`GAME_VERSION` の上げ忘れを確かめ、PR に貼れる表を出します。結果は `logs/checks/` にも残ります（git には入りません）。
+origin/main と分かれたところからの差分を見て、JS の構文・HTML 内の script の構文・差分の書式（衝突マーカー・行末の空白）・`GAME_VERSION` の上げ忘れを確かめ、PR に貼れる表を出します。結果は `logs/checks/` にも残ります（git には入りません）。
 
 PR には、この表と「手で確かめたこと」（ブラウザ・ネット対戦・スマホ実機・Unity のどこまで見たか）を必ず書きます。決まりは [`.claude/rules/checks-and-pr.md`](.claude/rules/checks-and-pr.md)、本文の形は [`.github/pull_request_template.md`](.github/pull_request_template.md) です。

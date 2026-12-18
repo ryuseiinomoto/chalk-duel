@@ -10,7 +10,13 @@
   html,body { margin:0; height:100%; background:#0f1d17; overflow:hidden; touch-action:none;
     -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
     font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Yu Gothic",sans-serif; color:var(--chalk); }
-  #wrap { position:relative; width:100%; height:100%; }
+  /* スマホのブラウザでは、キーボードやアドレスバーの出し入れでページがずれて戻らんことがある。
+     ゲーム画面は画面にピン留めして（position:fixed）、見えてる大きさ（dvh）に合わせる */
+  html,body { position:fixed; inset:0; width:100%; height:100%; height:100dvh; overscroll-behavior:none; }
+  #wrap { position:fixed; inset:0; width:100%; height:100%; height:100dvh; }
+  /* 画面の切り欠き・ホームバーの幅を JS で読むための見えない箱 */
+  #safeProbe { position:fixed; left:0; top:0; width:0; height:0; visibility:hidden; pointer-events:none;
+    padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px); }
   #gl, #ui { position:absolute; inset:0; width:100%; height:100%; display:block; outline:none; touch-action:none; }
   #ui { pointer-events:none; }
   .overlay { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
@@ -38,9 +44,15 @@
   #netStatus { color:var(--p1); min-height:1.7em; }
   #menuBtn { position:absolute; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top, 0px) + clamp(52px, 9vh, 84px)); font-size:clamp(11px,1.5vw,15px); padding:4px 12px; border-width:2px; background:rgba(10,22,16,0.55); opacity:0.85; }
   .big { font-size:clamp(48px,10vw,120px); font-weight:800; }
+  /* スマホは横持ちで遊ぶ。縦に持っているあいだは「横にしてな」を全面に出す（iPhoneのSafariはページから画面の向きを固定できへんので、これで案内する） */
+  #rotateScreen { display:none; z-index:20; background:#0f1d17; touch-action:none; }
+  @media (orientation: portrait) and (pointer: coarse) { #rotateScreen { display:flex; } }
+  #rotateScreen .phone { width:64px; height:108px; border:4px solid var(--chalk); border-radius:12px; animation:turnPhone 2.2s ease-in-out infinite; }
+  @keyframes turnPhone { 0%,25% { transform:rotate(0deg); } 55%,100% { transform:rotate(-90deg); } }
 </style>
 </head>
 <body>
+<div id="safeProbe"></div>
 <div id="wrap">
   <canvas id="gl" tabindex="0"></canvas>
   <canvas id="ui"></canvas>
@@ -78,6 +90,11 @@
     <div class="btns"><button class="optBtn aimBtn" role="switch">エイム補助：ON</button><button class="logBtn">ログをコピー</button></div>
   </div>
   <button id="menuBtn" hidden aria-label="メニュー">≡ メニュー（Esc）</button>
+  <div class="overlay" id="rotateScreen">
+    <div class="phone"></div>
+    <div class="sub">スマホを横にしてな</div>
+    <div class="how">チョーク決闘は横持ちで遊ぶゲームやで<br>（Android はここをタップすると全画面・横向きになるで）</div>
+  </div>
   <div class="overlay" id="menuScreen" hidden>
     <div class="sub">メニュー</div>
     <div class="how" id="menuNote">ゲームは止まってるで</div>
@@ -125,7 +142,19 @@ scene.background = new THREE.Color(0x14261d);
 scene.fog = new THREE.Fog(0x14261d, 30, 70);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
 let SW = 1, SH = 1, UDPR = 1;
+// 切り欠き・ホームバーのぶん（CSS px）。スマホを横にしたとき、ボタンやHPバーがそこに隠れへんように内側へ寄せる
+const SAFE = { t: 0, r: 0, b: 0, l: 0 };
+function readSafe() {
+  const el = document.getElementById('safeProbe'); if (!el) return;
+  const cs = getComputedStyle(el);
+  SAFE.t = parseFloat(cs.paddingTop) || 0; SAFE.r = parseFloat(cs.paddingRight) || 0;
+  SAFE.b = parseFloat(cs.paddingBottom) || 0; SAFE.l = parseFloat(cs.paddingLeft) || 0;
+}
+// 入力欄を使っていないときにページがずれていたら元に戻す（iPhoneでキーボードを閉じたあと、ずれたまま残ることがある）
+const typing = () => { const a = document.activeElement; return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'); };
+function unshift() { if (!typing() && (scrollX || scrollY)) scrollTo(0, 0); }
 function resize() {
+  readSafe(); unshift();
   const r = glCanvas.getBoundingClientRect(); SW = Math.max(1, r.width); SH = Math.max(1, r.height);
   renderer.setSize(SW, SH, false); camera.aspect = SW / SH;
   // 縦向き（スマホを立てて持つ）は横がせまいので、縦の視野を少し広げて横を見えるようにする（横向き・PCは今までどおり60度）
@@ -133,6 +162,12 @@ function resize() {
   UDPR = Math.min(devicePixelRatio || 1, 2); ui.width = SW * UDPR; ui.height = SH * UDPR;
 }
 addEventListener('resize', resize);
+// 向きを変えた直後やアドレスバーが出入りした直後は大きさがまだ落ち着いてへんことがあるので、少しあとにもう一度測る
+const resizeSoon = () => { resize(); requestAnimationFrame(resize); setTimeout(resize, 300); };
+addEventListener('orientationchange', resizeSoon);
+if (window.visualViewport) visualViewport.addEventListener('resize', resizeSoon);
+addEventListener('scroll', unshift, { passive: true });
+document.addEventListener('focusout', () => setTimeout(resizeSoon, 50));
 
 const hemi = new THREE.HemisphereLight(0xffffff, 0x2a4a3a, 0.75); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(8, 20, 6); scene.add(sun);
@@ -463,7 +498,7 @@ let online = false, net = null, netTick = 0, lastHeard = 0;
 let db = null;
 (async () => { try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; } })();
 let T = null, RS = null, saving = Promise.resolve();
-const GAME_VERSION = '0.13.1-3d';  // v0.13.1：剣士が矢を斬り落とせる・斬りが少し長い・ネット対戦で斬りが当たりやすい。v0.13.0：マップ選択と「夜の街」（建物を盾にできる広い戦場）。v0.12.7：剣士に瞬閃（R／「瞬閃」ボタン。瞬間移動して斬る・3回までためられる）。v0.12.6：キャラ選択（剣士／弓使い＝遠距離）。v0.12.4 はエイム補助
+const GAME_VERSION = '0.13.2-3d';  // v0.13.2：スマホのブラウザで画面がずれる問題を直した（ページを画面に固定・切り欠きをよける）。スマホは横持ち（縦のときは「横にしてな」、Androidは全画面＋横に固定）。v0.13.1：剣士が矢を斬り落とせる・斬りが少し長い・ネット対戦で斬りが当たりやすい。v0.13.0：マップ選択と「夜の街」（建物を盾にできる広い戦場）。v0.12.7：剣士に瞬閃（R／「瞬閃」ボタン。瞬間移動して斬る・3回までためられる）。v0.12.6：キャラ選択（剣士／弓使い＝遠距離）。v0.12.4 はエイム補助
 let matchT0 = 0;
 const sessionLog = { app: 'chalk-duel', page: location.hostname || 'file', openedAt: new Date().toISOString(), netEvents: [], matches: [] };
 // 前に開いたときの記録も引き継ぐ（読み込み直しても消えへん。試合は最新30件まで）
@@ -538,7 +573,7 @@ function startLobby(code) {
   clearShots(); roundOver = false; roundTimer = 0; roundMsg = ''; camYaw = Math.PI / 2; stroke = null; timeScale = 1; state = 'play';
   document.getElementById('titleScreen').hidden = true; document.getElementById('resultScreen').hidden = true;
   paused = false; menuBtn.hidden = false; document.getElementById('menuScreen').hidden = true;
-  L('screen', { screen: 'lobby', code: lobbyCode }); audio(); try { glCanvas.focus(); } catch (e) {}
+  L('screen', { screen: 'lobby', code: lobbyCode }); audio(); try { glCanvas.focus({ preventScroll: true }); } catch (e) {}
 }
 function leaveLobby() {
   if (!lobby) return; lobby = false; state = 'title'; paused = false;
@@ -558,7 +593,7 @@ function startMatch(d, isOnline) {
   startRound(); state = 'play';
   document.getElementById('titleScreen').hidden = true; document.getElementById('resultScreen').hidden = true;
   paused = false; menuBtn.hidden = false; document.getElementById('menuScreen').hidden = true;
-  audio(); try { glCanvas.focus(); } catch (e) {}
+  audio(); try { glCanvas.focus({ preventScroll: true }); } catch (e) {}
 }
 function startRound() {
   const side = online && !net.host ? MAP.spawn : -MAP.spawn;
@@ -599,7 +634,7 @@ glCanvas.addEventListener('contextmenu', e => e.preventDefault());
 // ボタン（画面座標、右下基準）
 function touchButtons() {
   const s = Math.min(SW, SH) / 400;
-  const b = (label, dx, dy, r) => ({ label, x: SW - dx * s, y: SH - dy * s, r: r * s });
+  const b = (label, dx, dy, r) => ({ label, x: SW - SAFE.r - dx * s, y: SH - SAFE.b - dy * s, r: r * s });
   const shun = fighters[0] && fighters[0].chara === 'ken' ? { shun: b('瞬閃', 255, 100, 32) } : {};  // 剣士だけ
   return { attack: b('攻撃', 70, 80, 44), jump: b('ジャンプ', 160, 60, 36), dash: b('ダッシュ', 80, 175, 34), charge: b('ため', 170, 150, 30), ...shun };
 }
@@ -1194,6 +1229,23 @@ document.getElementById('joinBtn').addEventListener('click', () => { audio(); co
   openRoom(c, false); });
 document.getElementById('roomInput').addEventListener('keydown', e => e.stopPropagation());
 
+// ---- スマホは横持ち ----
+// Android の Chrome などは、さわったときに全画面にして横向きに固定できる（ページから固定できるのは全画面のときだけ）。
+// iPhone の Safari は固定できへんので、縦のあいだは #rotateScreen（CSS）で「横にしてな」を出す。
+const portraitMQ = matchMedia('(orientation: portrait) and (pointer: coarse)');
+const coarseMQ = matchMedia('(pointer: coarse)');
+function lockLandscape() {
+  if (!coarseMQ.matches) return;
+  const lock = () => { try { const r = screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'); if (r && r.catch) r.catch(() => {}); } catch (_) {} };
+  const el = document.documentElement;
+  if (!document.fullscreenElement && el.requestFullscreen) { try { el.requestFullscreen({ navigationUI: 'hide' }).then(lock, lock); } catch (_) { lock(); } }
+  else lock();
+}
+document.addEventListener('click', lockLandscape, true);
+// 試合中に縦にしたら（CPU戦なら）止めておく。横に戻したらメニューの「つづける」で再開
+const onPortrait = () => { if (portraitMQ.matches && state === 'play' && !paused) openMenu(); };
+if (portraitMQ.addEventListener) portraitMQ.addEventListener('change', onPortrait); else portraitMQ.addListener(onPortrait);
+
 // ---- メニュー（途中でやめる） ----
 let paused = false;
 const menuBtn = document.getElementById('menuBtn'), menuScreen = document.getElementById('menuScreen');
@@ -1204,7 +1256,7 @@ function openMenu() {
   menuScreen.hidden = false;
 }
 function closeMenu() { L('menu', { a: 'close' }); paused = false; pendingAttack = pendingDash = pendingJump = pendingShun = false;  // 止めている間に押したキー（Space など）で動き出さない
-  menuScreen.hidden = true; last = performance.now(); try { glCanvas.focus(); } catch (e) {}
+  menuScreen.hidden = true; last = performance.now(); try { glCanvas.focus({ preventScroll: true }); } catch (e) {}
   if (!touchUI) { try { const r = glCanvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {} } }
 function quitMatch() {
   L('menu', { a: 'quit', online, round: roundNo, score: score.slice() });
@@ -1329,7 +1381,11 @@ function bar(x, y, w, h, v, color, right) {
 function drawUI() {
   u.setTransform(UDPR, 0, 0, UDPR, 0, 0); u.clearRect(0, 0, SW, SH);
   if (state === 'title' || !fighters.length) return;
-  const [p, c] = fighters, s = clamp(Math.min(SW, SH * 1.6) / 900, 0.55, 1.4), pad = 16, bw = Math.min(SW * 0.36, 460);
+  const [p, c] = fighters, s = clamp(Math.min(SW, SH * 1.6) / 900, 0.55, 1.4), pad = 16;
+  // 上のHPバーなどは、切り欠き・丸い角に隠れへんよう「安全な範囲」の中に描く（その間だけ SW を内側の幅にする）
+  const W0 = SW; SW = Math.max(1, W0 - SAFE.l - SAFE.r); u.save(); u.translate(SAFE.l, SAFE.t);
+  try {
+  const bw = Math.min(SW * 0.36, 460);
   txt('あなた（' + CHARAS[p.chara].name + '）', pad, 22 * s, 20 * s, CSS.p1, 'left'); if (!lobby) txt(online ? 'あいて（' + CHARAS[c.chara].name + '）' : 'CPU（' + ['やさしい', 'ふつう', 'つよい'][difficulty] + '）', SW - pad, 22 * s, 20 * s, CSS.p2, 'right');
   bar(pad, 38 * s, bw, 16 * s, p.hp / p.maxHp, CSS.p1); if (!lobby) bar(SW - pad - bw, 38 * s, bw, 16 * s, c.hp / c.maxHp, CSS.p2, true);
   bar(pad, 60 * s, bw * 0.55, 8 * s, p.ki / KI_MAX, p.ki >= SKILL_COST ? CSS.shield : CSS.dim);
@@ -1355,6 +1411,7 @@ function drawUI() {
     u.globalAlpha = blink; txt('友達に伝えて待っててな', SW - pad, 14 * s + 26 + big * 1.1, Math.max(11, 14 * s), CSS.chalk, 'right'); u.globalAlpha = 1;
   }
   if (online && ping.n) txt('通信 ' + Math.round(ping.last) + 'ms', SW - pad, 80 * s, 12 * s, ping.last > 200 ? CSS.p2 : CSS.dim, 'right', 'normal');
+  } finally { u.restore(); SW = W0; }
   // 相手が画面外なら矢印で知らせる
   const sc = c.pos.clone().setY(c.pos.y + 1.2).project(camera);
   if (!lobby && !c.ko && (sc.z > 1 || Math.abs(sc.x) > 1 || Math.abs(sc.y) > 1)) {
@@ -1412,7 +1469,7 @@ function drawCommands(p, s, pad) {
     u = cmdCtx; u.setTransform(UDPR, 0, 0, UDPR, 0, 0); u.clearRect(0, 0, SW, SH);
     try { paintCommands(p, s, pad); } finally { u = ui2d; }
   }
-  u.drawImage(cmdCv, 0, 0, cmdCv.width / UDPR, cmdCv.height / UDPR);
+  u.drawImage(cmdCv, SAFE.l, SAFE.t, cmdCv.width / UDPR, cmdCv.height / UDPR);
 }
 function paintCommands(p, s, pad) {
   const fs = touchUI ? Math.max(9, 10 * s) : Math.max(11, 13 * s), lh = fs * 1.55, x0 = pad, y0 = 84 * s;
@@ -1452,12 +1509,12 @@ function drawTouch(s) {
   }
   if (joy) { const R0 = Math.min(SW, SH) * 0.12; u.strokeStyle = CSS.chalk; u.beginPath(); u.arc(joy.ox, joy.oy, R0, 0, 7); u.stroke();
     const jx = joy.x - joy.ox, jy = joy.y - joy.oy, m = Math.hypot(jx, jy), k = m > R0 ? R0 / m : 1; u.fillStyle = CSS.chalk; u.beginPath(); u.arc(joy.ox + jx * k, joy.oy + jy * k, R0 * 0.35, 0, 7); u.fill(); }
-  else txt('ここで移動', SW * 0.18, SH * 0.78, 16 * s, CSS.dim);
+  else txt('ここで移動', SAFE.l + SW * 0.18, SH - SAFE.b - SH * 0.22, 16 * s, CSS.dim);
   // 描くエリアの境目（この線より上に指で描くと技）
   const zy = drawZoneY(), ready = fighters[0].ki >= SKILL_COST;
   u.globalAlpha = stroke ? 0.2 : ready ? 0.55 : 0.3; u.strokeStyle = ready ? CSS.p1 : CSS.chalk; u.lineWidth = 1.5; u.setLineDash([6, 8]);
   u.beginPath(); u.moveTo(0, zy); u.lineTo(SW, zy); u.stroke(); u.setLineDash([]);
-  if (!stroke) txt(ready ? '↑ ここより上に指で描くと技！' : '↑ ここより上に描くと技（気が半分いる）', SW - 10, zy - 11, Math.max(10, 13 * s), ready ? CSS.p1 : CSS.chalk, 'right');
+  if (!stroke) txt(ready ? '↑ ここより上に指で描くと技！' : '↑ ここより上に描くと技（気が半分いる）', SW - SAFE.r - 10, zy - 11, Math.max(10, 13 * s), ready ? CSS.p1 : CSS.chalk, 'right');
   u.globalAlpha = 1;
 }
 

@@ -25,7 +25,7 @@
 - 部屋はいつもの版・試作版とは別（`chalkduel-ryuya-`）。友達にも `/ryuya/` のURLを開いてもらう
 - 更新したら、`ryuya/ranged-attack` の `www/index.html`・`playlog.js`・`vendor/`・`models/` を `ryuya/` に写し直す
 
-公開URL https://ryuseiinomoto.github.io/chalk-duel/ を2人とも開く。
+Web版 https://ryuseiinomoto.github.io/chalk-duel/www/ を2人とも開く（一番上の公開URLは Unity版になった。下の「公開ページ」）。
 1. 1人が「友達と対戦：部屋を作る」を押す → 4けたの部屋コードが出る
 2. もう1人がそのコードを入れて「部屋に入る」
 - 通信は PeerJS（WebRTC）で直接つなぐ方式。学校や会社のネットなど、環境によってはつながらないことがある
@@ -84,6 +84,15 @@ App Store 提出には Apple Developer Program（年 12,980円前後）への登
 
 - モデル: `VRM1_Constraint_Twist_Sample` (c) 2022 pixiv Inc.、[VRM Public License 1.0](https://vrm.dev/licenses/1.0/)。配布元は [vrm-c/vrm-specification](https://github.com/vrm-c/vrm-specification/tree/master/samples/VRM1_Constraint_Twist_Sample)。髪と目の色を変え、絵を小さくして使っています。
 - [@pixiv/three-vrm](https://github.com/pixiv/three-vrm)（MIT）、[three.js](https://threejs.org/)（MIT）
+
+## 公開ページ（Unity版）
+
+https://ryuseiinomoto.github.io/chalk-duel/ は、Unity版（[ryuseiinomoto/chalk-duel-unity](https://github.com/ryuseiinomoto/chalk-duel-unity)）をブラウザ用（WebGL）にビルドしたもの。CPU戦だけ（ネット対戦は Web版の `www/` にある）。
+
+- 一番上の `index.html`：公開ページ。`unity/Build/` を読みこむ。スマホでページがずれへんようにピン留めし、縦持ちのあいだは「横にしてな」を出す（Android はさわると全画面・横向き）
+- `unity/Build/`・`unity/StreamingAssets/`：Unity が作ったもの（手で直さない）
+- 更新のしかた：chalk-duel-unity で `Unity -batchmode -nographics -quit -projectPath . -buildTarget WebGL -executeMethod ChalkDuel.EditorTools.BuildApp.WebGL`（Unity 6000.3.29f1 に WebGL モジュールがいる）→ できた `Builds/WebGL/Build/` と `StreamingAssets/` を `unity/` に写す。gzip＋Decompression Fallback で作るので、GitHub Pages のままで読める
+- 今のビルド：chalk-duel-unity `da29e14`（dev `85e8132`＝オープニング入り＋ブラウザ用の直し）
 
 ## 確認のしかた（PR を出す前）
 

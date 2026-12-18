@@ -1,5 +1,105 @@
 <!doctype html>
+<html lang="ja">
+<head>
 <meta charset="utf-8">
 <title>チョーク決闘</title>
-<meta http-equiv="refresh" content="0; url=www/">
-<a href="www/">チョーク決闘をあそぶ</a>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<style>
+  /* Unity版（WebGL）の公開ページ。ビルドの中身は unity/ にある。前の Web版（three.js・ネット対戦あり）は www/ */
+  :root { --chalk:#f3f1e7; --dim:#9fb3a6; --p1:#7fd4ff; }
+  /* スマホのブラウザでページがずれへんように、画面にピン留めして見えてる大きさ（dvh）に合わせる（www/ と同じやり方） */
+  html,body { margin:0; position:fixed; inset:0; width:100%; height:100%; height:100dvh; overflow:hidden; overscroll-behavior:none;
+    background:#0f1d17; color:var(--chalk); touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+    font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Yu Gothic",sans-serif; }
+  #wrap { position:fixed; inset:0; width:100%; height:100%; height:100dvh; }
+  #unity-canvas { position:absolute; inset:0; width:100%; height:100%; display:block; outline:none; touch-action:none; background:#0f1d17; }
+  .overlay { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px;
+    text-align:center; background:#0f1d17; padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px); }
+  #loading h1 { margin:0; font-size:clamp(28px,6vw,56px); letter-spacing:.08em; }
+  #barOut { width:min(60vw,420px); height:10px; border:2px solid var(--chalk); border-radius:8px; overflow:hidden; }
+  #bar { width:0%; height:100%; background:var(--p1); transition:width .2s; }
+  #msg { color:var(--dim); font-size:clamp(12px,2vw,16px); min-height:1.5em; padding:0 16px; }
+  a { color:var(--p1); }
+  #oldLink { position:absolute; left:0; right:0; bottom:calc(env(safe-area-inset-bottom,0px) + 14px); font-size:clamp(11px,1.6vw,14px); color:var(--dim); }
+  /* スマホは横持ちで遊ぶ。縦のあいだは「横にしてな」を全面に出す（iPhone の Safari はページから向きを固定できへん） */
+  #rotateScreen { display:none; z-index:20; touch-action:none; }
+  @media (orientation: portrait) and (pointer: coarse) { #rotateScreen { display:flex; } }
+  #rotateScreen .phone { width:64px; height:108px; border:4px solid var(--chalk); border-radius:12px; animation:turnPhone 2.2s ease-in-out infinite; }
+  @keyframes turnPhone { 0%,25% { transform:rotate(0deg); } 55%,100% { transform:rotate(-90deg); } }
+  .sub { font-size:clamp(18px,4vw,28px); font-weight:700; }
+  .how { color:var(--dim); font-size:clamp(12px,2.4vw,16px); line-height:1.7; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="unity-canvas" tabindex="-1"></canvas>
+  <div class="overlay" id="loading">
+    <h1>チョーク決闘</h1>
+    <div id="barOut"><div id="bar"></div></div>
+    <div id="msg">読みこみ中…（はじめは 25MB ほど読みこむで）</div>
+    <div id="oldLink">前の Web版（ネット対戦あり）は <a href="www/">こっち</a></div>
+  </div>
+  <div class="overlay" id="rotateScreen">
+    <div class="phone"></div>
+    <div class="sub">スマホを横にしてな</div>
+    <div class="how">チョーク決闘は横持ちで遊ぶゲームやで<br>（Android はここをタップすると全画面・横向きになるで）</div>
+  </div>
+</div>
+<script>
+(function () {
+  var canvas = document.getElementById('unity-canvas'), loading = document.getElementById('loading');
+  var bar = document.getElementById('bar'), msg = document.getElementById('msg');
+  var coarse = matchMedia('(pointer: coarse)');
+
+  // ---- ページのずれを戻す（アドレスバーの出入り・向きを変えた直後） ----
+  function unshift() { if (scrollX || scrollY) scrollTo(0, 0); }
+  function soon() { unshift(); requestAnimationFrame(unshift); setTimeout(unshift, 300); }
+  addEventListener('scroll', unshift, { passive: true });
+  addEventListener('resize', soon); addEventListener('orientationchange', soon);
+  if (window.visualViewport) visualViewport.addEventListener('resize', soon);
+  // ピンチやダブルタップでページが拡大されへんようにする（iPhone の Safari は user-scalable=no を聞かへん）
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); }, { passive: false }); });
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  // ---- スマホは横持ち：Android は、さわったときに全画面にして横向きに固定する ----
+  function lockLandscape() {
+    if (!coarse.matches) return;
+    var lock = function () { try { var r = screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'); if (r && r.catch) r.catch(function () {}); } catch (_) {} };
+    var el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) { try { el.requestFullscreen({ navigationUI: 'hide' }).then(lock, lock); } catch (_) { lock(); } }
+    else lock();
+  }
+  document.addEventListener('click', lockLandscape, true);
+  document.addEventListener('touchend', lockLandscape, true);
+
+  // ---- Unity を読みこむ ----
+  function fail(text) { msg.innerHTML = text + '<br>前の Web版は <a href="www/">こっち</a> で遊べるで'; bar.parentNode.style.display = 'none'; }
+  var B = 'unity/Build';
+  var config = {
+    arguments: [],
+    dataUrl: B + '/WebGL.data.unityweb',
+    frameworkUrl: B + '/WebGL.framework.js.unityweb',
+    codeUrl: B + '/WebGL.wasm.unityweb',
+    streamingAssetsUrl: 'unity/StreamingAssets',
+    companyName: 'DefaultCompany',
+    productName: 'chalk-duel-unity',
+    productVersion: '1.0',
+    // スマホは画面が細かすぎると重いので、描く細かさを 2 倍までにおさえる
+    devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+    showBanner: function (text, type) { if (type === 'error') fail(text); else console.warn('[unity]', text); }
+  };
+  var s = document.createElement('script');
+  s.src = B + '/WebGL.loader.js';
+  s.onerror = function () { fail('読みこめへんかった。電波を確かめて、開き直してみてな。'); };
+  s.onload = function () {
+    createUnityInstance(canvas, config, function (p) { bar.style.width = Math.round(p * 100) + '%'; })
+      .then(function (inst) { window.unityInstance = inst; loading.style.display = 'none'; try { canvas.focus({ preventScroll: true }); } catch (_) {} soon(); })
+      .catch(function (e) { fail('始められへんかった：' + e); });
+  };
+  document.body.appendChild(s);
+})();
+</script>
+</body>
+</html>
